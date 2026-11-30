@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Mythmaker training dashboard launcher.
 #
-#   ./train.sh            start the dashboard (training itself is started from
+#   ./Mythmaker.sh            start the dashboard (training itself is started from
 #                         the browser: configure settings -> "Start training")
-#   ./train.sh stop       stop the dashboard
-#   ./train.sh status     check whether the dashboard is up
-#   ./train.sh restart    stop + start
+#   ./Mythmaker.sh stop       stop the dashboard
+#   ./Mythmaker.sh status     check whether the dashboard is up
+#   ./Mythmaker.sh restart    stop + start
 #
 # Dashboard URL: http://localhost:${PORT:-8000}
 
