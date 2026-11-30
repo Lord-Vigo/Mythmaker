@@ -3,6 +3,7 @@
 torch==2.15.0+cpu
 transformers==5.22.2
 datasets==5.2.0
+pyarrow==26.0.1
 numpy==2.5.4
 matplotlib==3.11.2
 tqdm==4.70.1
