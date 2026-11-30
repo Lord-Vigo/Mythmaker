@@ -1601,22 +1601,52 @@ PAGE = r"""<!DOCTYPE html>
             padding: 10px; font-size: 11px; line-height: 1.45; max-height: 420px;
             overflow: auto; white-space: pre-wrap; word-break: break-word;
             color: var(--dim); margin: 8px 0 0; }
-  .pp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+  .pp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; min-width: 0; }
   .pp-chip { background: #10131a; border: 1px solid var(--line); color: var(--dim);
-              border-radius: 10px; padding: 2px 9px; font-size: 11px; }
+              border-radius: 10px; padding: 2px 9px; font-size: 11px;
+              max-width: 100%; overflow-wrap: anywhere; }
   .pp-fs { background: #0c0e13; border: 1px solid var(--line); border-radius: 8px;
            padding: 6px; max-height: 220px; overflow: auto; }
   .pp-fs-entry { padding: 3px 6px; border-radius: 5px; cursor: pointer;
-                  font-size: 12px; white-space: nowrap; }
+                  font-size: 12px; white-space: nowrap; overflow: hidden;
+                  text-overflow: ellipsis; }
   .pp-fs-entry:hover { background: #1f2635; }
   .pp-fs-entry:active { cursor: grabbing; }
 
   .pp-fs-entry.selected { background: #1b2942; outline: 1px solid var(--accent); }
   .pp-fs-entry.dir { color: var(--accent); }
-  .pp-drop { min-height: 30px; border: 1px dashed var(--line); border-radius: 8px;
-             padding: 4px; margin-top: 6px; }
-  .pp-drop.over { border-color: var(--accent); }
+  .pp-drop { min-height: 34px; border: 1px dashed var(--line); border-radius: 8px;
+             padding: 7px 9px; margin: 6px 0 8px; color: var(--dim);
+             display: flex; align-items: center; font-size: 12px; }
+  .pp-drop.over { border-color: var(--accent); background: #141b28; }
   .pp-chip.sel { color: var(--fg); cursor: pointer; }
+  .pp-selection-row { grid-column: 1 / -1; width: min(100%, 980px); margin: 0 auto; }
+  .layout-pp.pp-no-inputs .pp-selection-row { display: none; }
+  .pp-selection-list { background: #0c0e13; border: 1px solid var(--line);
+                       border-radius: 8px; min-height: 96px; max-height: 260px;
+                       overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+  .pp-selection-item { display: grid; grid-template-columns: auto minmax(0,1fr) auto;
+                       gap: 10px; align-items: center; padding: 7px 10px;
+                       border-bottom: 1px solid var(--line); font-size: 12px; }
+  .pp-selection-item:last-child { border-bottom: 0; }
+  .pp-selection-item:hover { background: #141924; }
+  .pp-selection-kind { color: var(--dim); border: 1px solid var(--line);
+                       border-radius: 999px; padding: 1px 7px; font-size: 10px;
+                       text-transform: uppercase; letter-spacing: .04em; }
+  .pp-selection-kind.dir { color: var(--accent); border-color: var(--accent); }
+  .pp-selection-path { min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                       white-space: nowrap; font-family: ui-monospace, SFMono-Regular,
+                       Menlo, Consolas, monospace; }
+  .pp-selection-remove { background: transparent; border: 1px solid var(--line);
+                         color: var(--dim); padding: 2px 8px; margin: 0; font-size: 11px; }
+  .pp-selection-remove:hover { color: #ff7b81; border-color: #e5484d; }
+  .pp-selection-empty { padding: 14px; color: var(--dim); font-size: 12px; }
+  .pp-selection-list::-webkit-scrollbar { width: 9px; }
+  .pp-selection-list::-webkit-scrollbar-track { background: #0c0e13; }
+  .pp-selection-list::-webkit-scrollbar-thumb { background: #2b3241;
+                                                border: 2px solid #0c0e13;
+                                                border-radius: 6px; }
+
 
 </style>
 </head>
@@ -2077,7 +2107,7 @@ Start; the last-used values are remembered.</div>
 </div>
 
 <div id="view_preproc" style="display:none">
-<div class="layout-pp">
+<div class="layout-pp" id="pp_layout">
   <!-- LEFT: build form + domain list -->
   <div class="col">
     <div class="panel"><h2>Build a dataset</h2>
@@ -2107,15 +2137,12 @@ Start; the last-used values are remembered.</div>
           <div><label class="tip" for="f_pp_tokchars" tabindex="0" data-tip="Maximum characters read for custom BPE training, sampled evenly across groups. Lower = faster tokenizer training, higher = better coverage. Only used when Tokenizer is custom BPE. Default 268,435,456.">Custom sample chars <span class="mark">i</span></label><input id="f_pp_tokchars" type="number" min="1000" value="268435456"></div>
         </div>
         <div id="pp_path_tools">
-          <label class="tip" tabindex="0" data-tip="Browse only allowlisted roots. Highlight a folder row, then click 'Add this folder' to add that folder with all its subfolders as one input (with no row highlighted, the open folder is added). Drag a file or folder into the selection box, or double-click a file, to add just that file. Double-click a folder to enter it. No paths are typed and no data is copied.">Selected inputs <span class="mark">i</span></label>
+          <label class="tip" tabindex="0" data-tip="Browse only allowlisted roots. Highlight a folder row, then click 'Add this folder' to add that folder with all its subfolders as one input (with no row highlighted, the open folder is added). Double-click a file to add just that file, or double-click a folder to enter it. Added inputs are listed in the panel below; drag them there or use the browser controls. No paths are typed and no data is copied.">Browse inputs <span class="mark">i</span></label>
           <div class="pp-fs">
             <div style="margin-bottom:4px"><button id="pp_fs_up">up</button><button id="pp_fs_add" title="Add the open folder and all its subfolders as one input">Add this folder</button><span id="pp_fs_path" class="cfg"></span></div>
             <div class="pp-chips" id="pp_fs_roots"></div>
             <div id="pp_fs_list"></div>
           </div>
-          <div class="pp-drop" id="pp_drop">Drop files/folders here</div>
-          <div class="pp-chips" id="pp_selected"></div>
-          <button id="pp_clear_sel">Clear selection</button>
         </div>
         <div class="cfg" id="pp_legacy_hint" style="display:none">Legacy domain mode uses data/raw top-level folders.</div>
         <div class="row">
@@ -2170,6 +2197,16 @@ exact names in Include / Exclude / Domain budgets.</div>
       <table style="margin-top:8px"><thead>
         <tr><th>domain</th><th>files</th><th>docs</th><th>tokens</th><th>sampled</th></tr>
       </thead><tbody id="pp_domain_rows"></tbody></table>
+    </div>
+  </div>
+  <div class="col pp-selection-row">
+    <div class="panel"><h2>Selected inputs</h2>
+      <div class="form">
+        <div class="cfg" style="margin-bottom:4px">Files and folders added from the browser or dropped here are included in this build. Click a row or its Remove button to drop it from the selection.</div>
+        <div class="pp-drop" id="pp_drop">Drop files/folders here</div>
+        <div class="pp-selection-list" id="pp_selected" role="list" aria-label="No inputs selected"></div>
+        <button id="pp_clear_sel" type="button" style="margin-top:8px">Clear selection</button>
+      </div>
     </div>
   </div>
 </div>
@@ -4600,6 +4637,7 @@ function restorePreprocSettings() {
 function updatePreprocMode() {
   const pathMode = el("f_pp_mode").value === "path";
   el("pp_path_tools").style.display = pathMode ? "" : "none";
+  el("pp_layout").classList.toggle("pp-no-inputs", !pathMode);
   el("pp_legacy_hint").style.display = pathMode ? "none" : "";
   const selectedGroups = selectedGroupLabels();
   const chips = pathMode
@@ -4632,10 +4670,23 @@ function selectedGroupLabels() {
   return [...labels].sort();
 }
 function renderSelection() {
-  el("pp_selected").innerHTML = PP_SELECTED.map((item, i) =>
-    `<span class="pp-chip sel" data-i="${i}" title="${esc(item.path)}">` +
-    `${esc(shortPath(item.path))} x</span>`).join("")
-    || "(empty)";
+  const list = el("pp_selected");
+  const n = PP_SELECTED.length;
+  list.setAttribute("aria-label", n === 0 ? "No inputs selected"
+    : `${n} selected input${n === 1 ? "" : "s"}`);
+  list.innerHTML = n
+    ? PP_SELECTED.map((item, i) => {
+        const label = esc(shortPath(item.path));
+        return `<div class="pp-selection-item" data-i="${i}" role="listitem">` +
+          `<span class="pp-selection-kind ${item.is_dir ? "dir" : "file"}">` +
+          `${item.is_dir ? "folder" : "file"}</span>` +
+          `<span class="pp-selection-path" title="${esc(item.path)}">${label}</span>` +
+          `<button type="button" class="pp-selection-remove" data-i="${i}" ` +
+          `aria-label="Remove ${label}">Remove</button>` +
+          `</div>`;
+      }).join("")
+    : '<div class="pp-selection-empty">No inputs selected. Browse files/folders ' +
+      'at left or drop them here.</div>';
 }
 function addSelection(item) {
   if (!PP_SELECTED.some(x => x.path === item.path))
@@ -4656,11 +4707,12 @@ async function fsList(path) {
     el("pp_fs_path").textContent = out.path;
     el("pp_fs_up").disabled = !out.parent;
     el("pp_fs_roots").innerHTML = out.roots.map(r =>
-      `<span class="pp-chip sel" data-root="${esc(r)}">` +
+      `<span class="pp-chip sel" data-root="${esc(r)}" title="${esc(r)}">` +
       `${esc(r === "/" ? "/" : r.split("/").pop())}</span>`).join("");
     el("pp_fs_list").innerHTML = out.entries.map(e =>
       `<div class="pp-fs-entry ${e.is_dir ? "dir" : ""}" draggable="true" ` +
-      `data-path="${esc(e.path)}" data-dir="${e.is_dir ? 1 : 0}">` +
+      `data-path="${esc(e.path)}" data-dir="${e.is_dir ? 1 : 0}" ` +
+      `title="${esc(e.path)}">` +
       `${e.is_dir ? "[dir] " : "[file] "}` +
       `${esc(e.name)}${e.is_dir ? "" : " <span class=cfg>" + fmtBytes(e.size) + "</span>"}</div>`).join("")
       || '<div class="cfg">(empty)</div>';
