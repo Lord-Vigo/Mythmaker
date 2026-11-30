@@ -1,4 +1,4 @@
-"""MoE-GPT training hub: browser dashboard that fully controls training.
+"""Mythmaker: browser dashboard that fully controls training.
 
 - START a run from the settings panel (spawns a detached scripts/train.py)
 - PAUSE / RESUME / SAVE / STOP the active run at step boundaries
@@ -1466,7 +1466,7 @@ PAGE = r"""<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>MoE-GPT Training Hub</title>
+<title>Mythmaker</title>
 <script src="/vendor/chart.umd.min.js"></script>
 <script src="/vendor/chartjs-plugin-zoom.min.js"></script>
 <style>
@@ -1621,7 +1621,7 @@ PAGE = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-<h1>MoE-GPT Training Hub <span id="badge" class="badge b-unknown">?</span></h1>
+<h1>Mythmaker <span id="badge" class="badge b-unknown">?</span></h1>
 <div class="sub" id="subtitle">connecting...</div>
 
 <div class="tabs">

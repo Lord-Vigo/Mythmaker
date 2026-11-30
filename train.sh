@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MoE-GPT training hub launcher.
+# Mythmaker training dashboard launcher.
 #
 #   ./train.sh            start the dashboard (training itself is started from
 #                         the browser: configure settings -> "Start training")
