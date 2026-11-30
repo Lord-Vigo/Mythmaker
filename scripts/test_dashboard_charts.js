@@ -56,7 +56,7 @@ const idsWithEl = new Set([
    "f_pp_target", "f_pp_valfrac", "f_pp_seed", "f_pp_dedup", "f_pp_resume",
    "f_pp_include", "f_pp_exclude", "f_pp_budget", "f_pp_out",
    "f_pp_mode", "f_pp_tokenizer", "f_pp_vocab", "f_pp_tokchars",
-   "pp_path_tools", "pp_legacy_hint", "pp_fs_up", "pp_fs_path",
+   "pp_layout", "pp_path_tools", "pp_legacy_hint", "pp_fs_up", "pp_fs_path",
    "pp_fs_roots", "pp_fs_list", "pp_drop", "pp_selected", "pp_clear_sel",
    "pp_fs_add",
 

@@ -88,6 +88,9 @@ def main():
     assert 'PP_FS_MARK = item;' in page
     assert 'el("f_pp_tokchars").disabled = false;' in page
     assert 'chars.disabled' not in page
+    assert 'id="pp_layout"' in page
+    assert 'id="pp_selected" role="list"' in page
+    assert 'el("pp_layout").classList.toggle("pp-no-inputs", !pathMode);' in page
     assert "let summaryAttempted = false, summaryInflight = false, summaryQueued = false;" in page
     assert "out.error || out.message || `HTTP ${r.status}`" in page
     assert "(DIAG_INDEX + 1) % TELEMETRY.length" not in page
