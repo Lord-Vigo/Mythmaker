@@ -1,3 +1,6 @@
+<img width="1903" height="883" alt="Screenshot_20261129_230934" src="https://github.com/user-attachments/assets/a37da062-9216-4f04-bbfd-e02edabb7455" />
+<img width="1911" height="890" alt="Screenshot_20261129_232546" src="https://github.com/user-attachments/assets/b62838d1-720c-48de-9336-cb0618b73aa3" />
+<img width="1902" height="836" alt="Screenshot_20261129_231123" src="https://github.com/user-attachments/assets/00c5bbea-fba3-4c45-9903-ed5e2fd7eafc" />
 # Mythmaker
 
 Mythmaker is a local-first workbench for training GPT-style language models from scratch. It combines a browser dashboard, a preprocessing pipeline, a PyTorch training engine, live telemetry, checkpoint/resume tooling, and GGUF/Hugging Face exporters. It is designed for experimentation with sparse Mixture-of-Experts (MoE) and dense transformer architectures on CPU-first machines (GPU support coming later).
