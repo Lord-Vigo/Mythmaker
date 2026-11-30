@@ -1,6 +1,6 @@
 # Mythmaker
 
-Mythmaker is a local-first workbench for training GPT-style language models from scratch. It combines a browser dashboard, a preprocessing pipeline, a PyTorch training engine, live telemetry, checkpoint/resume tooling, and GGUF/Hugging Face exporters. It is designed for experimentation with sparse Mixture-of-Experts (MoE) and dense transformer architectures on CPU-first machines.
+Mythmaker is a local-first workbench for training GPT-style language models from scratch. It combines a browser dashboard, a preprocessing pipeline, a PyTorch training engine, live telemetry, checkpoint/resume tooling, and GGUF/Hugging Face exporters. It is designed for experimentation with sparse Mixture-of-Experts (MoE) and dense transformer architectures on CPU-first machines (GPU support coming later).
 
 **Status:** the dashboard, preprocessing, training, monitoring, checkpointing, and command-line exporters are usable. **Blueprints are Work in Progress and are not fully implemented yet.** Several research features are experimental and are marked as such below.
 
