@@ -83,6 +83,7 @@ Stopping the dashboard does not stop detached training runs. Use the dashboard's
 ### Browser dashboard
 
 The dashboard is organized into **Training**, **Create**, and **Pre-Process** tabs. It polls local run state every two seconds, shows live metrics, starts and controls detached training processes, scans available datasets and checkpoints, and provides a browser-based file picker for preprocessing inputs.
+A note on browser compatibility: This was built/tested using Brave and thus Firefox, Chrome, Safari or... Edge (shudder) may not work as expected.
 
 ### Pre-Process
 
