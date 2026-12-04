@@ -18,3 +18,8 @@ models/hf/*
 
 runs/*
 !runs/.gitkeep
+
+# User-created presets are local experiments, not repo content.
+presets/user/*.json
+!presets/user/.gitkeep
+scripts/user_presets.json

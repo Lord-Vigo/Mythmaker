@@ -1,0 +1,14 @@
+{
+  "n_layer": 4,
+  "block_size": 128,
+  "d_model": 256,
+  "n_heads": 4,
+  "n_experts": 8,
+  "top_k": 1,
+  "model_family": "dense_attention",
+  "dense_target": "gpt2",
+  "dense_d_ff": 1024,
+  "position_type": "learned",
+  "rms_norm": false,
+  "attn_out_bias": true
+}

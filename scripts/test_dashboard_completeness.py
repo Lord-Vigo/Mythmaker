@@ -177,6 +177,9 @@ def main():
     assert 'id="b_delpreset"' in page
     assert 'el("b_delpreset").onclick' in page
     assert 'post("/preset", {action: "delete", name})' in page
+    assert 'class="pp-dataset-table"' in page
+    assert ".pp-dataset-table { max-height: 320px; overflow: auto;" in page
+    assert "position: sticky; top: 0; z-index: 1;" in page
     assert '"user_presets": list(_load_user_presets())' in source
     assert "and preset in PRESETS" in source
     assert "def update_preset(self, req: dict)" in source
@@ -679,10 +682,12 @@ def main():
             dashboard.PROJECT_ROOT = old_root
 
     with tempfile.TemporaryDirectory() as td:
-        user_path = Path(td) / "user_presets.json"
-        write_json(user_path, {"tmp-delete-test": {"n_layer": 2}})
-        old_path = presets.USER_PRESETS_PATH
-        presets.USER_PRESETS_PATH = user_path
+        user_dir = Path(td) / "user"
+        user_dir.mkdir()
+        user_path = user_dir / "tmp-delete-test.json"
+        write_json(user_path, {"n_layer": 2})
+        old_dir = presets.USER_PRESETS_DIR
+        presets.USER_PRESETS_DIR = user_dir
         presets.PRESETS["tmp-delete-test"] = {"n_layer": 2}
         hub = dashboard.Hub.__new__(dashboard.Hub)
         hub.summaries = {"tmp-delete-test": {"n_layer": 2}}
@@ -690,21 +695,24 @@ def main():
             ok, msg = hub.update_preset({"name": "tmp-delete-test",
                                          "settings": {"n_layer": 3}})
             assert ok and "updated" in msg, msg
-            assert json.loads(user_path.read_text())["tmp-delete-test"]["n_layer"] == 3
+            assert json.loads(user_path.read_text())["n_layer"] == 3
             assert presets.PRESETS["tmp-delete-test"]["n_layer"] == 3
             ok, msg = hub.update_preset({"name": "spec32", "settings": {}})
             assert not ok and "not a user preset" in msg, msg
             ok, msg = hub.delete_preset({"name": "tmp-delete-test"})
             assert ok and "deleted" in msg, msg
-            assert json.loads(user_path.read_text()) == {}
+            assert not user_path.exists()
             assert "tmp-delete-test" not in presets.PRESETS
             assert "tmp-delete-test" not in hub.summaries
             ok, msg = hub.delete_preset({"name": "spec32"})
             assert not ok and "not a user preset" in msg, msg
             ok, msg = hub.delete_preset({})
             assert not ok, msg
+            ok, msg = hub.save_preset({"name": "template-moe-attention",
+                                       "base": "spec32", "settings": {}})
+            assert not ok and "template preset" in msg, msg
         finally:
-            presets.USER_PRESETS_PATH = old_path
+            presets.USER_PRESETS_DIR = old_dir
             presets.PRESETS.pop("tmp-delete-test", None)
 
     def preset_request(payload, hub):

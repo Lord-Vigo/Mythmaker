@@ -1,0 +1,13 @@
+{
+  "n_layer": 4,
+  "block_size": 128,
+  "n_heads": 12,
+  "n_experts": 60,
+  "top_k": 4,
+  "expert_d_ff": 256,
+  "n_shared_experts": 1,
+  "shared_d_ff": 853,
+  "model_family": "moe_attention",
+  "mixer_type": "attention",
+  "position_type": "rope"
+}
