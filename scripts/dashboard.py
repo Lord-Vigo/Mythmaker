@@ -1402,7 +1402,7 @@ class Hub:
 
     def save_preset(self, req: dict) -> tuple[bool, str]:
         """Dashboard 'Save as new preset': snapshot the current form values
-        over a base preset and persist to scripts/user_presets.json."""
+        over a base preset and persist to presets/user/<name>.json."""
         from presets import save_user_preset
         name = str(req.get("name") or "").strip()
         ok, error, preset = self._preset_from_req(req)
@@ -1413,7 +1413,7 @@ class Hub:
         except (ValueError, OSError) as e:
             return False, str(e)
         self._cache_preset_summary(name)
-        return True, f"preset '{name}' saved to scripts/user_presets.json"
+        return True, f"preset '{name}' saved to presets/user/{name}.json"
 
     def update_preset(self, req: dict) -> tuple[bool, str]:
         """Dashboard 'Save preset': overwrite the selected user preset."""
@@ -1431,7 +1431,7 @@ class Hub:
         except (ValueError, OSError) as e:
             return False, str(e)
         self._cache_preset_summary(name)
-        return True, f"preset '{name}' updated in scripts/user_presets.json"
+        return True, f"preset '{name}' updated in presets/user/{name}.json"
 
     def delete_preset(self, req: dict) -> tuple[bool, str]:
         """Dashboard 'Delete preset': remove a user preset from disk and memory."""
@@ -1442,7 +1442,7 @@ class Hub:
         except ValueError as e:
             return False, str(e)
         self.summaries.pop(name, None)
-        return True, f"preset '{name}' deleted from scripts/user_presets.json"
+        return True, f"preset '{name}' deleted from presets/user/{name}.json"
 
     def control(self, action: str) -> tuple[bool, str]:
         if action not in ("pause", "resume", "stop", "save"):
@@ -1620,8 +1620,17 @@ PAGE = r"""<!DOCTYPE html>
              display: flex; align-items: center; font-size: 12px; }
   .pp-drop.over { border-color: var(--accent); background: #141b28; }
   .pp-chip.sel { color: var(--fg); cursor: pointer; }
-  .pp-selection-row { grid-column: 1 / -1; width: min(100%, 980px); margin: 0 auto; }
-  .layout-pp.pp-no-inputs .pp-selection-row { display: none; }
+  .layout-pp.pp-no-inputs .pp-selection-panel { display: none; }
+  .pp-dataset-table { max-height: 320px; overflow: auto;
+                       overscroll-behavior: contain; }
+  .pp-dataset-table thead th { position: sticky; top: 0; z-index: 1;
+                               background: var(--panel);
+                               box-shadow: 0 1px 0 var(--line); }
+  .pp-dataset-table::-webkit-scrollbar { width: 9px; }
+  .pp-dataset-table::-webkit-scrollbar-track { background: var(--panel); }
+  .pp-dataset-table::-webkit-scrollbar-thumb { background: #2b3241;
+                                                border: 2px solid var(--panel);
+                                                border-radius: 6px; }
   .pp-selection-list { background: #0c0e13; border: 1px solid var(--line);
                        border-radius: 8px; min-height: 96px; max-height: 260px;
                        overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
@@ -2194,13 +2203,13 @@ exact names in Include / Exclude / Domain budgets.</div>
         <select id="pp_ds_sel" style="width:100%"></select>
       </div>
       <div class="cfg" id="pp_dataset">no meta.json found - run a build first</div>
-      <table style="margin-top:8px"><thead>
-        <tr><th>domain</th><th>files</th><th>docs</th><th>tokens</th><th>sampled</th></tr>
-      </thead><tbody id="pp_domain_rows"></tbody></table>
+      <div class="pp-dataset-table" style="margin-top:8px">
+        <table><thead>
+          <tr><th>domain</th><th>files</th><th>docs</th><th>tokens</th><th>sampled</th></tr>
+        </thead><tbody id="pp_domain_rows"></tbody></table>
+      </div>
     </div>
-  </div>
-  <div class="col pp-selection-row">
-    <div class="panel"><h2>Selected inputs</h2>
+    <div class="panel pp-selection-panel"><h2>Selected inputs</h2>
       <div class="form">
         <div class="cfg" style="margin-bottom:4px">Files and folders added from the browser or dropped here are included in this build. Click a row or its Remove button to drop it from the selection.</div>
         <div class="pp-drop" id="pp_drop">Drop files/folders here</div>

@@ -3,15 +3,17 @@
 Used by scripts/train.py (run presets) and scripts/dashboard.py (settings
 panel / model info). Summaries are computed on the meta device (no RAM).
 
-Built-in presets + user presets saved from the dashboard
-(scripts/user_presets.json, via save_user_preset). All capacity knobs are
-explicit per preset so A/B variants are one-line changes; anything omitted
-falls back to MoEConfig defaults (vocab 50257, block 256, d_model 1024,
-head_dim 64, aux_loss_coef 0.01, z_loss_coef 1e-3, tie_weights, LayerNorm,
-no sticky/prerouter).
+Repo-owned preset templates live in presets/templates/ and user presets live
+one-per-file in presets/user/ (gitignored). Both use the same plain config-dict
+format as the built-ins below; the filename stem is the preset name. All
+capacity knobs are explicit per preset so A/B variants are one-line changes;
+anything omitted falls back to MoEConfig defaults (vocab 50257, block 256,
+d_model 1024, head_dim 64, aux_loss_coef 0.01, z_loss_coef 1e-3, tie_weights,
+LayerNorm, no sticky/prerouter).
 """
 
 import json
+import os
 import re
 import sys
 import threading
@@ -134,51 +136,110 @@ PRESETS = {
 }
 
 
-USER_PRESETS_PATH = Path(__file__).resolve().parent / "user_presets.json"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PRESET_TEMPLATES_DIR = PROJECT_ROOT / "presets" / "templates"
+USER_PRESETS_DIR = PROJECT_ROOT / "presets" / "user"
+LEGACY_USER_PRESETS_PATH = Path(__file__).resolve().parent / "user_presets.json"
 _PRESET_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 
-def _load_user_presets() -> dict:
+def _read_preset_file(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a preset object")
+    return dict(data)
+
+
+def _load_preset_dir(path: Path) -> dict:
+    presets = {}
     try:
-        data = json.loads(USER_PRESETS_PATH.read_text())
+        files = sorted(path.glob("*.json"))
+    except OSError:
+        return presets
+    for file in files:
+        name = file.stem
+        if not _PRESET_NAME_RE.fullmatch(name):
+            continue
+        try:
+            presets[name] = _read_preset_file(file)
+        except (OSError, ValueError, TypeError):
+            continue
+    return presets
+
+
+def _write_user_preset(name: str, preset: dict) -> None:
+    USER_PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+    path = USER_PRESETS_DIR / f"{name}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(preset, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+PRESET_TEMPLATES = _load_preset_dir(PRESET_TEMPLATES_DIR)
+PRESETS.update({k: dict(v) for k, v in PRESET_TEMPLATES.items()
+                if k not in PRESETS})
+_RESERVED_PRESET_NAMES = frozenset(PRESETS)
+
+
+def _migrate_legacy_user_presets() -> None:
+    """One-time import of the old scripts/user_presets.json format."""
+    try:
+        data = json.loads(LEGACY_USER_PRESETS_PATH.read_text())
     except (OSError, ValueError):
-        return {}
-    return {k: dict(v) for k, v in data.items()
-            if isinstance(k, str) and isinstance(v, dict)}
+        return
+    if not isinstance(data, dict):
+        return
+    for name, preset in data.items():
+        if (not isinstance(name, str)
+                or not _PRESET_NAME_RE.fullmatch(name)
+                or name in _RESERVED_PRESET_NAMES
+                or not isinstance(preset, dict)):
+            continue
+        if not (USER_PRESETS_DIR / f"{name}.json").exists():
+            _write_user_preset(name, preset)
 
 
-def save_user_preset(name: str, preset: dict) -> None:
-    """Persist a named preset to user_presets.json (dashboard 'New preset')."""
+def _load_user_presets() -> dict:
+    _migrate_legacy_user_presets()
+    return {k: dict(v) for k, v in _load_preset_dir(USER_PRESETS_DIR).items()
+            if k not in _RESERVED_PRESET_NAMES}
+
+
+def _check_user_preset_name(name: str) -> None:
     if not _PRESET_NAME_RE.fullmatch(name):
         raise ValueError("preset name: lowercase letters, digits, '-', '_' "
                          "(max 32 chars, must start with a letter)")
-    if name in PRESETS:
+
+
+def save_user_preset(name: str, preset: dict) -> None:
+    """Persist a new named preset to presets/user/<name>.json."""
+    _check_user_preset_name(name)
+    if name in _RESERVED_PRESET_NAMES:
+        if name in PRESET_TEMPLATES:
+            raise ValueError(f"'{name}' is a template preset")
         raise ValueError(f"'{name}' is a built-in preset")
-    presets = _load_user_presets()
-    presets[name] = dict(preset)
-    USER_PRESETS_PATH.write_text(json.dumps(presets, indent=2))
+    if (USER_PRESETS_DIR / f"{name}.json").exists():
+        raise ValueError(f"'{name}' already exists")
+    _write_user_preset(name, preset)
     PRESETS[name] = dict(preset)
 
 
 def update_user_preset(name: str, preset: dict) -> None:
-    """Overwrite an existing user preset from the dashboard 'Save preset'."""
-    if not _PRESET_NAME_RE.fullmatch(name):
-        raise ValueError("preset name: lowercase letters, digits, '-', '_' "
-                         "(max 32 chars, must start with a letter)")
-    presets = _load_user_presets()
-    if name not in presets:
+    """Overwrite an existing user preset file from the dashboard."""
+    _check_user_preset_name(name)
+    if (name in _RESERVED_PRESET_NAMES
+            or not (USER_PRESETS_DIR / f"{name}.json").exists()):
         raise ValueError(f"'{name}' is not a user preset")
-    presets[name] = dict(preset)
-    USER_PRESETS_PATH.write_text(json.dumps(presets, indent=2))
+    _write_user_preset(name, preset)
     PRESETS[name] = dict(preset)
 
 
 def delete_user_preset(name: str) -> None:
-    presets = _load_user_presets()
-    if name not in presets:
+    _check_user_preset_name(name)
+    path = USER_PRESETS_DIR / f"{name}.json"
+    if name in _RESERVED_PRESET_NAMES or not path.exists():
         raise ValueError(f"'{name}' is not a user preset")
-    del presets[name]
-    USER_PRESETS_PATH.write_text(json.dumps(presets, indent=2))
+    path.unlink()
     PRESETS.pop(name, None)
 
 

@@ -1,0 +1,20 @@
+{
+  "n_layer": 8,
+  "block_size": 128,
+  "d_model": 256,
+  "n_heads": 4,
+  "n_experts": 32,
+  "top_k": 4,
+  "expert_d_ff": 128,
+  "n_shared_experts": 1,
+  "shared_d_ff": 256,
+  "model_family": "moe_hybrid_mamba",
+  "mixer_type": "mamba",
+  "mixer_pattern": "",
+  "mamba_d_state": 16,
+  "mamba_d_conv": 4,
+  "mamba_expand": 2,
+  "mamba_dt_rank": 0,
+  "mamba_norm": "rmsnorm",
+  "mamba_parallel_combine": "add"
+}

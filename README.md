@@ -101,7 +101,7 @@ Build tokenized `train.bin` / `val.bin` datasets from parquet, JSONL, JSON, CSV,
 
 ### Create
 
-Quick Tuning starts from a preset and exposes architecture controls for MoE, dense, and mixer configurations. The page shows live parameter counts, active parameters, activation and memory estimates, position/RoPE details, and export blockers. User presets can be saved, updated, and deleted from the UI; they are stored in `scripts/user_presets.json`, which is a tracked file.
+Quick Tuning starts from a preset and exposes architecture controls for MoE, dense, and mixer configurations. The page shows live parameter counts, active parameters, activation and memory estimates, position/RoPE details, and export blockers. Repo-owned starter templates for each supported model type live in `presets/templates/`. User presets can be saved, updated, and deleted from the UI; each is written to its own file under `presets/user/`, which is gitignored so local experiments never enter the repository.
 
 ### Training
 
@@ -193,7 +193,7 @@ Export examples:
 - HF safetensors export supports dense models only; there is no MoE HF exporter.
 - SSD-native presets can be slow. Presets tuned around 15 GiB RAM may need batch size 1.
 - The dashboard has no export button and no authentication.
-- `scripts/user_presets.json` is tracked; edits made in the UI will appear in Git status.
+- User presets in `presets/user/` are local-only and do not appear in Git status; share them by copying the individual JSON files.
 
 ## Tests
 
@@ -239,9 +239,11 @@ scripts/train.py             training engine
 scripts/export_gguf.py       GGUF export CLI
 scripts/export_hf.py         Transformers safetensors export CLI
 scripts/exporters/           export targets and writers
-scripts/presets.py           built-in and user preset handling
+scripts/presets.py           built-in/template/user preset loading and validation
 scripts/blueprint.py         Blueprint/graph compiler
 scripts/vendor/              vendored Chart.js assets
+presets/templates/           repo-owned starter preset templates
+presets/user/                local user presets (gitignored)
 data/                        generated datasets and raw inputs
 models/                      generated checkpoints and exports
 runs/                        generated logs, metrics, and run state
