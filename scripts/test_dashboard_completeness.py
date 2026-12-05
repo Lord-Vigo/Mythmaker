@@ -59,6 +59,14 @@ def main():
     assert f"const BP_OP_PORTS = {registry_literal};" in page
     assert "const effFamily = info.effective_model_family || info.model_family;" in page
     assert "const effMixer = info.effective_mixer_type || info.mixer_type;" in page
+    assert 'id="f_device"' in page
+    assert 'id="f_device_info"' in page
+    assert "function renderDeviceInfo(hub)" in page
+    assert page.count('device: el("f_device").value,') == 2
+    assert "GiB VRAM" in page
+    dashboard_source = Path(dashboard.__file__).read_text()
+    assert 'cmd += ["--device", device_mode]' in dashboard_source
+    assert "avail = self._vram_gib()" in dashboard_source
     assert 'let bpDirty = false;' in page
     assert 'el("bp_json").addEventListener("input", () => { bpDirty = true; });' in page
     assert "if (bpDirty || !BP) bpGraphLoad();" in page
@@ -676,6 +684,27 @@ def main():
                     "dataset": "ds-129k", "resume": "Alpha-X.pt"})
                 assert not ok
                 assert "checkpoint vocab" in error, error
+                if not dashboard.device_details()["cuda"]:
+                    ok, error = hub.start_run({
+                        **base_settings, "preset": "demo",
+                        "run_name": "cuda-bad", "device": "cuda"})
+                    assert not ok
+                    assert "CUDA requested" in error, error
+                    orig_resolve = dashboard.resolve_device
+                    orig_name = dashboard.device_name
+                    try:
+                        dashboard.resolve_device = lambda requested: "cuda"
+                        dashboard.device_name = lambda device: "Mock CUDA"
+                        hub._vram_gib = lambda: 0.0
+                        hub._available_gib = lambda: 999.0
+                        ok, error = hub.start_run({
+                            **base_settings, "preset": "demo",
+                            "run_name": "vram-guard", "device": "cuda"})
+                        assert not ok
+                        assert "VRAM" in error and "Mock CUDA" in error, error
+                    finally:
+                        dashboard.resolve_device = orig_resolve
+                        dashboard.device_name = orig_name
             finally:
                 dashboard.RUNS_DIR = old_runs
         finally:
@@ -762,7 +791,9 @@ def main():
     hub_read = SimpleNamespace(
         state={}, summaries={}, busy=lambda: False,
         active_status=lambda: None, active_run_summary=lambda: None,
-        _available_gib=lambda: 0.0, datasets=lambda: {}, checkpoints=lambda: [])
+        _available_gib=lambda: 0.0, _vram_gib=lambda: 0.0,
+        devices={"cuda": False, "count": 0, "name": None},
+        datasets=lambda: {}, checkpoints=lambda: [])
     handler = dashboard.Handler.__new__(dashboard.Handler)
     handler.path = "/hub"
     handler.server = SimpleNamespace(hub=hub_read)
@@ -772,6 +803,8 @@ def main():
     handler.do_GET()
     assert captured["code"] == 200
     assert captured["body"]["user_presets"] == list(presets._load_user_presets())
+    assert captured["body"]["devices"]["cuda"] is False
+    assert captured["body"]["vram_gib"] is None
 
     print("dashboard completeness smoke tests passed")
 

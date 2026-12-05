@@ -842,7 +842,7 @@ def materialize_owned_states(optimizer) -> None:
         if state is None:
             continue
         for key, saved in states.items():
-            fresh = torch.zeros_like(saved)
+            fresh = torch.zeros_like(saved, device=param.device)
             fresh.copy_(saved)
             state[key] = fresh
         del pending[param]
