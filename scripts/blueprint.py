@@ -1,3 +1,11 @@
+"""Blueprint compiler: validate a model blueprint, build the typed IR, and lower
+it to a model config plus a per-layer graph plan.
+
+The entry point is ``compile_blueprint``. Compilation is deterministic for a
+given input and ``COMPILER_VERSION``; the result carries the model config, graph
+plan, summary, export capabilities, and a fingerprint.
+"""
+
 import hashlib
 import json
 import os
@@ -266,6 +274,11 @@ def new_blueprint(name: str, base_preset: str = "spec32") -> dict:
 
 
 def normalize_blueprint(data) -> dict:
+    """Validate and canonicalize a raw blueprint dict.
+
+    Raises ``ValueError`` on a bad version, shape, node, or edge. Returns the
+    canonical dict used by the rest of the compiler.
+    """
     if not isinstance(data, dict):
         raise ValueError("blueprint must be a JSON object")
     version = data.get("blueprint_version")
@@ -418,6 +431,11 @@ def _graph_has_cycle(adjacency: dict[str, set[str]]) -> bool:
 
 
 def build_graph_spec(blueprint: dict) -> tuple[GraphSpec, list[str], list[str]]:
+    """Build the typed graph from a normalized blueprint.
+
+    Returns ``(graph, errors, warnings)``; ``errors`` is non-empty when the
+    blueprint violates the IR schema.
+    """
     errors = []
     warnings = []
     if len(blueprint["nodes"]) > MAX_GRAPH_NODES:
@@ -556,6 +574,11 @@ def _mixer_spec(node_id: str, graph: GraphSpec, nodes: dict[str, NodeInstance],
 
 def build_graph_plan(blueprint: dict, graph: GraphSpec, arch: dict,
                      errors: list[str]) -> dict | None:
+    """Lower the typed graph to a per-layer graph plan.
+
+    Appends any problems to ``errors`` and returns ``None`` when the graph is
+    not a supported shape (for example, no block stack or a dense profile).
+    """
     stacks = [node for node in graph.nodes if node.spec.op == "Block Stack"]
     if not stacks:
         return None
@@ -606,6 +629,11 @@ def build_graph_plan(blueprint: dict, graph: GraphSpec, arch: dict,
 
 
 def compile_blueprint(data) -> dict:
+    """Compile a raw blueprint into ``{ok, errors, warnings, compiled}``.
+
+    This is the single entry point the dashboard, trainers, and exporters read;
+    ``compiled`` is empty when ``ok`` is false.
+    """
     errors = []
     warnings = []
     try:

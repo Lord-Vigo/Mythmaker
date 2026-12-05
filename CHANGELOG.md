@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-04
+
+First tagged snapshot of the workbench.
+
+### Added
+
+- Local-first browser dashboard for preprocessing, training, monitoring, and
+  checkpoints, with a stdlib HTTP server and vendored Chart.js.
+- Blueprint compiler: typed IR, deterministic lowering to a per-layer graph plan,
+  capability checks, and a visual graph editor (JSON authoritative).
+- Preset system with repo templates, built-in presets, and gitignored user
+  presets.
+- Preprocessing pipeline with resumable builds, crash recovery, and multiple
+  tokenizers (gpt2, qwen2, qwen2-restricted, custom BPE).
+- PyTorch training engine with gradient checkpointing, chunked cross-entropy,
+  bf16/int8 optimizer states, YaRN context extension, and optional CUDA.
+- GGUF and HF safetensors exporters behind a capability-gated target registry.
+- Test suite: standalone Python test scripts plus a dashboard chart harness,
+  now driven by `pytest`.
+
+### Changed
+
+- Adopted a tracked documentation set (architecture, glossary, ADRs) and a
+  documented development workflow.
+- Added CI (lint + tests), ruff, pre-commit, and a MIT license.

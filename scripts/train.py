@@ -757,7 +757,7 @@ def main():
         try:
             load_optimizer_state(optimizer, ckpt["optimizer_state"])
             ckpt.pop("optimizer_state", None)
-            print(f"[opt ] resumed optimizer state")
+            print("[opt ] resumed optimizer state")
         except (ValueError, KeyError, RuntimeError) as e:
             print(f"[warn] optimizer state not resumed ({e}); starting fresh")
     ckpt = None  # release the rest (config copy etc.); weights now live only in model
