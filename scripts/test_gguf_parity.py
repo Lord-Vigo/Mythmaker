@@ -25,10 +25,12 @@ import torch
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "models"))
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+sys.path.insert(0, str(PROJECT_ROOT / "tests"))
 
 from exporters.registry import capabilities, check_target  # noqa: E402
 from gguf_writer import check_exportable  # noqa: E402
 from moe_gpt import MoEConfig, MoEGPT, dense_ff_width  # noqa: E402
+from support import qwen_native_tokenizer  # noqa: E402
 from tokenizer_utils import build_restricted_qwen_tokenizer  # noqa: E402
 
 torch.manual_seed(0)
@@ -558,7 +560,9 @@ def check_dense_export(tmp: Path, target: str):
 
 def check_restricted_qwen_export(tmp: Path):
     native = PROJECT_ROOT / "data" / "datasets" / "qwen-test" / "tokenizer.json"
-    assert native.exists(), native
+    if not native.exists():
+        native = tmp / "qwen-native-tokenizer.json"
+        native.write_text(json.dumps(qwen_native_tokenizer(), ensure_ascii=False))
     restricted = tmp / "qwen-restricted.json"
     info = build_restricted_qwen_tokenizer(native, restricted, 50_257)
     assert info["eot_token_id"] == 50_256

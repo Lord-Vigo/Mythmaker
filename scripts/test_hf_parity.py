@@ -9,10 +9,12 @@ import torch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "models"))
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 from exporters.registry import check_target  # noqa: E402
 from moe_gpt import MoEConfig, MoEGPT  # noqa: E402
 from presets import build_config  # noqa: E402
+from support import qwen_native_tokenizer  # noqa: E402
 from tokenizer_utils import build_restricted_qwen_tokenizer  # noqa: E402
 from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: E402
 
@@ -98,7 +100,9 @@ def check_roundtrip(tmp: Path, target: str, tokenizer: bool):
 
 def check_restricted_qwen_export(tmp: Path):
     native = ROOT / "data" / "datasets" / "qwen-test" / "tokenizer.json"
-    assert native.exists(), native
+    if not native.exists():
+        native = tmp / "qwen-native-tokenizer.json"
+        native.write_text(json.dumps(qwen_native_tokenizer(), ensure_ascii=False))
     restricted = tmp / "qwen-restricted.json"
     info = build_restricted_qwen_tokenizer(native, restricted, 50_257)
     assert info["eot_token_id"] == 50_256

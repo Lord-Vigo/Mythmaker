@@ -463,7 +463,7 @@ def main():
     data_dir = Path(args.data_dir) if args.data_dir else DATA_DIR
     if not data_dir.is_absolute():
         data_dir = SCRIPTS_DIR.parent / data_dir
-    if not (data_dir / "train.bin").exists():
+    if not (data_dir / "train.bin").exists() and not args.summary_only:
         p.error(f"--data-dir: no train.bin in {data_dir}")
     dataset_tokenizer = "gpt2"
     meta = {}
@@ -515,7 +515,7 @@ def main():
         meta_hash = meta.get("tokenizer_sha256")
         if want_hash and meta_hash and want_hash != meta_hash:
             p.error("restricted tokenizer hash does not match dataset meta")
-    if cfg.vocab_size > 0:
+    if cfg.vocab_size > 0 and not args.summary_only:
         for split in ("train.bin", "val.bin"):
             try:
                 check_bin_ids(data_dir / split, cfg.vocab_size)
