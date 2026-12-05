@@ -4,7 +4,7 @@
 <img width="1902" height="836" alt="Screenshot_20261129_231123" src="https://github.com/user-attachments/assets/00c5bbea-fba3-4c45-9903-ed5e2fd7eafc" />
 <img width="1911" height="890" alt="Screenshot_20261129_232546" src="https://github.com/user-attachments/assets/b62838d1-720c-48de-9336-cb0618b73aa3" />
 
-Mythmaker is a local-first workbench for training GPT-style language models from scratch. It combines a browser dashboard, a preprocessing pipeline, a PyTorch training engine, live telemetry, checkpoint/resume tooling, and GGUF/Hugging Face exporters. It is designed for experimentation with sparse Mixture-of-Experts (MoE) and dense transformer architectures on CPU-first machines (GPU support coming later).
+Mythmaker is a local-first workbench for training GPT-style language models from scratch. It combines a browser dashboard, a preprocessing pipeline, a PyTorch training engine, live telemetry, checkpoint/resume tooling, and GGUF/Hugging Face exporters. It is designed for experimentation with sparse Mixture-of-Experts (MoE) and dense transformer architectures on CPU-first machines, with optional CUDA acceleration when available.
 
 **Status:** the dashboard, preprocessing, training, monitoring, checkpointing, and command-line exporters are usable. **Blueprints are Work in Progress and are not fully implemented yet.** Several research features are experimental and are marked as such below.
 
@@ -15,8 +15,8 @@ Datasets, checkpoints, exported models, and run logs are generated locally and i
 - Linux or another POSIX environment. The launcher and training scripts are not designed for Windows.
 - Python 3.10 or newer. The tested environment used Python 3.14.4.
 - `bash`, `curl`, `pkill`, `setsid`, and `nohup` for the launcher.
-- CPU-only PyTorch is pinned in `requirements.txt`. GPU/CUDA builds are not part of the default install.
-- Around 15 GiB of RAM for larger presets. The dashboard estimates memory use and blocks runs that do not fit.
+- CPU-only PyTorch is pinned in `requirements.txt`. An optional CUDA-enabled PyTorch build can be installed separately for GPU training.
+- Around 15 GiB of RAM for larger presets, or comparable free VRAM when using CUDA. The dashboard estimates memory use and blocks runs that do not fit the selected device.
 - Internet access to Hugging Face, or a warm Hugging Face cache, for first-time tokenizer downloads.
 - Node.js 20+ for the JavaScript dashboard test harness and the dashboard completeness test.
 - Chart.js and the zoom plugin are vendored in `scripts/vendor/`; no CDN is required.
@@ -38,6 +38,20 @@ Verify the environment:
 ```
 
 The virtual environment must be named `.venv` at the repository root because `Mythmaker.sh` runs `.venv/bin/python` directly.
+
+## Execution devices
+
+Training defaults to `--device auto`: it uses CUDA when a usable CUDA device is present and otherwise CPU. The Training tab exposes the same choice and shows the resolved device. CPU-only installations remain fully supported; `cuda` is disabled in the dashboard when no usable GPU is available.
+
+Optional CUDA install (replace `cu128` with the wheel index matching your driver):
+
+```bash
+python -m pip uninstall -y torch
+python -m pip install --force-reinstall --index-url https://download.pytorch.org/whl/cu128 torch==2.15.0
+.venv/bin/python scripts/verify_env.py
+```
+
+Checkpoints and int8/bf16 optimizer moments load across CPU and CUDA: tensors are read on CPU first and moved to the parameter device after resume. The dashboard's memory guard checks free VRAM for CUDA runs and host RAM for CPU runs. `requirements.txt` remains CPU-only; re-running it will replace the CUDA wheel, so install the CUDA build last or use a separate environment.
 
 ## Quick start
 
@@ -110,12 +124,13 @@ The training engine supports:
 - sparse top-k MoE FFNs with shared experts and optional load-balancing, z-loss, sticky, anchor, and prerouter losses
 - dense GPT-2-style and Qwen2-style transformer variants
 - attention, Mamba, alternating hybrid, and parallel mixer research configurations
+- CPU/CUDA device selection (`auto`, `cpu`, `cuda`) with resolved-device status in the dashboard
 - Adam states in fp32, bf16, or int8 blockwise form
-- warmup plus cosine learning-rate schedules, checkpointed cross-entropy, gradient checkpointing, and optional CPU AMP
+- warmup plus cosine learning-rate schedules, checkpointed cross-entropy, gradient checkpointing, and optional CUDA/CPU AMP
 - periodic checkpoints, save-on-finish, loss-spike rollback, deterministic seeds, and interrupted-run detection
 - RoPE/YaRN-style context scaling for experimental longer-context runs
 
-Training settings are remembered between dashboard visits. The dashboard's memory guard prevents launches it estimates will not fit available RAM.
+Training settings are remembered between dashboard visits. The dashboard's memory guard prevents launches it estimates will not fit available VRAM (CUDA) or RAM (CPU).
 
 ### Checkpoints and resume
 
@@ -192,6 +207,7 @@ Export examples:
 - Graph-defined models, scaled/temperature-adjusted RoPE/YaRN, and heterogeneous expert sizes are not exportable to the standard targets.
 - HF safetensors export supports dense models only; there is no MoE HF exporter.
 - SSD-native presets can be slow. Presets tuned around 15 GiB RAM may need batch size 1.
+- CUDA is optional and not exercised by the CPU-only test suite; validate a real GPU install with the manual smoke checklist below before long runs.
 - The dashboard has no export button and no authentication.
 - User presets in `presets/user/` are local-only and do not appear in Git status; share them by copying the individual JSON files.
 
@@ -199,6 +215,7 @@ Export examples:
 
 ```bash
 .venv/bin/python scripts/test_dashboard_completeness.py
+.venv/bin/python scripts/test_device_support.py
 .venv/bin/python scripts/test_blueprint.py
 .venv/bin/python scripts/test_gguf_parity.py
 .venv/bin/python scripts/test_hf_parity.py
@@ -216,12 +233,20 @@ curl -s http://localhost:8000/ | sed -n '/<script>/,/<\/script>/p' | sed '1d;$d'
 DASH_JS=/tmp/dash.js node scripts/test_dashboard_charts.js runs/my-run/metrics.jsonl
 ```
 
+### Manual CUDA smoke test (GPU host only)
+
+1. Run `scripts/verify_env.py` and confirm `auto device: cuda` plus the expected GPU name.
+2. Start a short training run from the dashboard with **auto** selected; confirm `runs/<run>/status.json` records `"device": "cuda"`.
+3. Save a checkpoint, resume it with `--device cpu`, then resume that same checkpoint with `--device cuda`; both should start without device/optimizer-state errors.
+4. Confirm the dashboard shows free VRAM for CUDA and that forcing **cuda** on a CPU-only host fails with a clear message.
+
 ## Troubleshooting
 
 - `./Mythmaker.sh status` checks whether the dashboard responds at `/hub`. If it says "not responding", check the port and `runs/dashboard.log`.
 - Training output is in `runs/<run>/stdout.log`; preprocessing output is in `runs/preprocess/stdout.log` and `runs/preprocess/progress.json`.
 - If training cannot find `train.bin` or `val.bin`, run preprocessing first.
 - If a launch is blocked by the memory guard, reduce batch size or try a smaller preset such as `spec32`.
+- If **cuda** is unavailable or disabled, run `scripts/verify_env.py`; install an optional CUDA PyTorch wheel as shown in **Execution devices**.
 - If preprocessing fails with an import error about `pyarrow`, reinstall with `python -m pip install -r requirements.txt`.
 - The dashboard reads stale `runs/hub.json` state on startup; use the UI controls to clear stale active runs if status looks wrong.
 - The launcher depends on `curl`; without it, `start` and `status` cannot detect a running dashboard.
@@ -234,6 +259,7 @@ Mythmaker.sh                 launcher for the local dashboard
 requirements.txt             pinned Python dependencies
 models/moe_gpt.py            model definitions, routing, mixers, RoPE/YaRN
 scripts/dashboard.py         browser UI and local HTTP server
+scripts/device_support.py    CPU/CUDA detection, resolution, and VRAM probe
 scripts/preprocess.py        dataset builder
 scripts/train.py             training engine
 scripts/export_gguf.py       GGUF export CLI

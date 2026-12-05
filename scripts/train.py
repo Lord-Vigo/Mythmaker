@@ -4,6 +4,7 @@ Features:
   - AdamW-style optimizers: plain Adam, bf16-state Adam, or int8 blockwise
     state Adam (10 B/param total: fp32 params+grads + 2 int8 moment tensors)
   - Decoupled weight decay (default 0.1) + warmup & cosine LR schedule
+  - Device selection via --device auto|cpu|cuda (auto prefers CUDA when usable)
   - Mixed precision via --amp: fp16 + GradScaler on CUDA; on CPU defaults to
     fp32 because this machine lacks AVX512-BF16/AMX (low-precision kernels
     measure ~100x slower than fp32, incl. all backward matmuls)
@@ -69,6 +70,7 @@ from moe_gpt import (DENSE_TARGETS, MAMBA_COMBINES, MAMBA_NORMS, MIXER_TYPES,
 
 
 
+from device_support import DEVICE_CHOICES, device_name, resolve_device
 from presets import PRESETS, build_config
 
 CHECKPOINT_DIR = SCRIPTS_DIR.parent / "models" / "checkpoints"
@@ -201,6 +203,8 @@ def load_optimizer_state(optimizer, saved: dict) -> None:
     OOM-kills resumed runs. This loader keeps tensors exactly as saved: int8
     tuples stay file-backed because they are read-only, while mutable float
     moments are deferred and copied into owned buffers on the first step.
+    Tensors are also moved to the parameter's device, so checkpoints saved on
+    CPU resume on CUDA (and vice versa).
     """
     groups = optimizer.param_groups
     saved_groups = saved["param_groups"]
@@ -218,9 +222,13 @@ def load_optimizer_state(optimizer, saved: dict) -> None:
             st = {}
             for k, v in s.items():
                 if isinstance(v, torch.Tensor):
-                    st[k] = v
                     if owns_mutable_state(k, v):
+                        st[k] = v
                         defer_owned_state(optimizer, p, k, v)
+                    else:
+                        if v.device != p.device:
+                            v = v.to(p.device)
+                        st[k] = v
                 elif isinstance(v, (list, tuple)):
                     st[k] = list(v)
                 else:
@@ -316,7 +324,9 @@ def main():
                         "(10 B/param total) instead of fp32 (16 B/param) or "
                         "--adam-states-dtype bf16 (12 B/param).")
     p.add_argument("--seed", type=int, default=1337)
-    p.add_argument("--device", default="cpu")
+    p.add_argument("--device", choices=DEVICE_CHOICES, default="auto",
+                   help="Execution device: auto (CUDA when available, else CPU), "
+                        "cpu, or cuda. Default: auto.")
     p.add_argument("--amp", choices=["auto", "fp16", "bf16", "off"], default="auto",
                    help="Mixed-precision autocast mode. 'auto' uses fp16+GradScaler "
                         "on CUDA and fp32 on CPU (see amp_setup docstring).")
@@ -442,8 +452,12 @@ def main():
     for key in ("shared_expert_gate", "attn_out_bias", "expert_renorm"):
         if getattr(args, key) is not None:
             arch[key] = bool(getattr(args, key))
+    try:
+        device = resolve_device(args.device)
+    except ValueError as e:
+        p.error(str(e))
+    device_label = device_name(device)
     torch.manual_seed(args.seed)
-    device = args.device
 
     # ---- dataset selection (before build_config: vocab comes from meta.json)
     data_dir = Path(args.data_dir) if args.data_dir else DATA_DIR
@@ -535,7 +549,8 @@ def main():
         # of copying ~4.5 GiB into the heap - avoids an OOM spike while the
         # live model/optimizer are built on top. Fall back if unsupported.
         try:
-            ckpt = torch.load(args.resume, mmap=True, weights_only=True)
+            ckpt = torch.load(args.resume, mmap=True, map_location="cpu",
+                              weights_only=True)
         except (RuntimeError, ValueError, TypeError, EOFError,
                 pickle.UnpicklingError) as e:
             print(f"[warn] mmap load failed ({e.__class__.__name__}: {e}); "
@@ -676,7 +691,8 @@ def main():
         "eval_every": args.eval_every, "eval_batches": args.eval_batches,
         "sample_every": args.sample_every, "save_every": args.save_every,
         "spike_factor": args.spike_factor,
-        "device": device, "seed": args.seed,
+        "device": device, "device_requested": args.device,
+        "device_name": device_label, "seed": args.seed,
         "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
         "model_config": vars(cfg),
     }
@@ -687,7 +703,7 @@ def main():
     # instead of waiting silently through model construction
     _STATUS_PATH.write_text(json.dumps(
         {"status": "initializing", "step": 0, "pid": os.getpid(),
-         "t": time.time()}))
+         "device": device, "device_name": device_label, "t": time.time()}))
 
     def log_event(ev: dict) -> None:
         ev.setdefault("schema_version", METRICS_SCHEMA)
@@ -706,7 +722,8 @@ def main():
         _mg.CHUNK_CE_TOKENS = chunk
 
     autocast_ctx, scaler = amp_setup(args.amp, device)
-    print(f"[init] preset={args.preset} device={device} amp={args.amp} "
+    print(f"[init] preset={args.preset} device={device} ({device_label}) "
+          f"requested={args.device} amp={args.amp} "
           f"grad_ckpt={not args.no_grad_ckpt} adam_states={adam_mode}"
           + (f" resume={args.resume}" if args.resume else ""))
     if device == "cpu" and args.amp in ("fp16", "bf16"):
@@ -766,7 +783,9 @@ def main():
 
     def set_status(status: str, step: int) -> None:
         _atomic_write(status_path, {"status": status, "step": step,
-                                    "pid": os.getpid(), "t": time.time()})
+                                    "pid": os.getpid(), "device": device,
+                                    "device_name": device_label,
+                                    "t": time.time()})
 
     def read_control() -> str | None:
         try:
@@ -1044,7 +1063,8 @@ def main():
         if not path.exists():
             return None
         try:
-            ck = torch.load(path, mmap=True, weights_only=True)
+            ck = torch.load(path, mmap=True, map_location="cpu",
+                            weights_only=True)
         except (RuntimeError, ValueError, TypeError, EOFError,
                 pickle.UnpicklingError) as e:
             print(f"[spike] checkpoint load failed ({e.__class__.__name__}: {e}); "

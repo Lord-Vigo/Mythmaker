@@ -19,6 +19,8 @@ def main() -> None:
     import matplotlib
     import tqdm
 
+    from device_support import device_details, resolve_device
+
     print(f"torch         : {torch.__version__}")
     print(f"transformers  : {transformers.__version__}")
     print(f"datasets      : {datasets.__version__}")
@@ -42,7 +44,18 @@ def main() -> None:
 
     # --- Accelerator detection ---
     print("\n--- Accelerators ---")
-    print(f"CUDA available   : {torch.cuda.is_available()}")
+    details = device_details()
+    print(f"CUDA available   : {details['cuda']}")
+    print(f"auto device      : {resolve_device('auto')}")
+    if details["cuda"]:
+        print(f"CUDA version     : {details['cuda_version']}")
+        print(f"CUDA devices     : {details['count']}")
+        for index in range(details["count"]):
+            print(f"  [{index}] {torch.cuda.get_device_name(index)}")
+    else:
+        print("CUDA build       : none (CPU-only PyTorch)")
+        print("                   install an optional CUDA-enabled PyTorch "
+              "build to use --device cuda")
     try:
         import intel_extension_for_pytorch as ipex  # noqa: F401
 

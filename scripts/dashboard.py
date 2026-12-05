@@ -34,6 +34,8 @@ from blueprint import OP_REGISTRY
 from graph_plan import (GRAPH_PLAN_VERSION, MAX_N_LAYER, UI_GRAPH_EDGE_LIMIT,
                          UI_GRAPH_NODE_LIMIT, apply_graph_plan,
                          validate_graph_plan)
+from device_support import (device_details, device_name, free_vram_gib,
+                            resolve_device)
 from presets import PRESETS
 
 RUN_NAME_ARG_KEYS = ("preset", "steps", "batch_size", "block_size", "lr",
@@ -189,6 +191,7 @@ class Hub:
         self.summaries: dict[str, dict] = {}
         self._preproc_proc = None
         self.preproc_state = self._load_preproc_state()
+        self.devices = device_details()
 
     def _compute_summaries(self):
         from presets import PRESETS, summarize_preset
@@ -322,6 +325,11 @@ class Hub:
         except OSError:
             pass
         return 8.0
+
+    @staticmethod
+    def _vram_gib() -> float:
+        value = free_vram_gib()
+        return value if value is not None else 0.0
 
     def busy(self) -> bool:
         """True while a run is starting/running/paused (controls apply to it)."""
@@ -1135,6 +1143,13 @@ class Hub:
         except (KeyError, ValueError, TypeError, AssertionError):
             return False, "invalid settings"
 
+        device_mode = str(settings.get("device") or "auto")
+        try:
+            device = resolve_device(device_mode)
+        except ValueError as e:
+            return False, str(e)
+        device_label = device_name(device)
+
         run_name = (settings.get("run_name") or "").strip()
         dataset = str(settings.get("dataset") or "processed")
         dss = self.datasets()
@@ -1240,15 +1255,26 @@ class Hub:
         except Exception as e:
             return False, f"invalid graph_plan/model settings: {e}"
         if need is not None:
-            avail = self._available_gib()
-            if need > avail:
+            if device == "cuda":
+                avail = self._vram_gib()
+                budget = "VRAM"
+                where = device_label
+                hint = (" - no batch size fits on this GPU; use a smaller preset "
+                        "or a GPU with more VRAM"
+                        if batch_size <= 1 else
+                        "; try batch 1 or close other GPU apps")
+            else:
+                avail = self._available_gib()
+                budget = "RAM"
+                where = "this machine"
                 hint = (" - no batch size fits on this machine; use a smaller "
                         "preset (e.g. spec32) or a machine with more RAM"
                         if batch_size <= 1 else "; try batch 1")
+            if need > avail:
                 return False, (
                     f"preset '{preset}' at batch {batch_size} needs ~{need:.1f} "
-                    f"GiB RAM but only ~{avail:.1f} GiB is available on this "
-                    f"machine{hint}.")
+                    f"GiB {budget} but only ~{avail:.1f} GiB is available on "
+                    f"{where}{hint}.")
 
         run_dir.mkdir(parents=True, exist_ok=True)
         bp_path = None
@@ -1265,6 +1291,7 @@ class Hub:
                "--eval-batches", str(eval_batches),
                "--spike-factor", str(spike_factor), "--run-name", run_name,
                "--seed", str(seed)]
+        cmd += ["--device", device_mode]
         if sample_every:
             cmd += ["--sample-every", str(sample_every)]
         if save_every:
@@ -1790,6 +1817,13 @@ running (stop them with the Stop button first).</div>
         <label class="tip" tabindex="0" data-tip="Continue training from a saved checkpoint (models/checkpoints/*.pt; empty = fresh run). The checkpoint's own architecture is used - the architecture fields above are IGNORED. Steps, lr, warmup, batch stay yours to set: the step counter continues from the checkpoint (metrics show 601, 602, ...) and the LR schedule restarts over the new steps (warmup, then cosine to 10% of peak). A finished run resumes from its cosine floor - raise lr for a fresh anneal. Points to a .pt file anywhere, or just a name from the list.">Resume from checkpoint <span class="mark">i</span></label>
         <input id="f_resume" list="ckpts" placeholder="empty = fresh run">
         <datalist id="ckpts"></datalist>
+        <label class="tip" tabindex="0" data-tip="Where to run training. auto uses CUDA when a usable CUDA device is present, otherwise CPU. Choosing CUDA explicitly fails fast if this machine has no CUDA build/device. The Dashboard shows the actual resolved device while the run starts.">Execution device <span class="mark">i</span></label>
+        <select id="f_device">
+          <option value="auto" selected>auto (CUDA if available, else CPU)</option>
+          <option value="cpu">cpu</option>
+          <option value="cuda">cuda</option>
+        </select>
+        <div class="cfg" id="f_device_info" style="margin-top:2px"></div>
         <div class="row">
           <div><label class="tip" tabindex="0" data-tip="Number of optimizer updates. One step consumes batch_size x block_size tokens, so tokens seen = steps x batch x block: e.g. 2000 steps at batch 4 x block 128 = ~1M tokens. With the current 2.34B-token corpus you would need ~4.6M such steps for one epoch. Each step also gets warmup/cosine LR per the schedule.">Steps <span class="mark">i</span></label><input id="f_steps" type="number" min="1" value="2000"></div>
           <div><label class="tip" tabindex="0" data-tip="Independent sequences sampled per step from the training bins. Larger batches give smoother gradient estimates and better CPU utilization, but raise peak RAM: activation memory grows roughly linearly with batch size. Big presets (spec/spec8) OOM at batch 2+ on this machine; spec32 is comfortable at 4-8.">Batch size <span class="mark">i</span></label><input id="f_batch" type="number" min="1" value="2"></div>
@@ -2320,7 +2354,7 @@ function scheduleSummary() {
 const FIELDS = ["f_preset","f_train_preset","f_run_name","f_steps","f_batch","f_block",
                 "f_lr","f_warmup","f_wd","f_states","f_eval","f_save",
                 "f_minlr","f_ropescale","f_zcoef","f_auxcoef","f_dropout",
-                "f_seed","f_amp","f_cechunk","f_gradckpt",
+                "f_seed","f_amp","f_cechunk","f_gradckpt","f_device",
                 "f_evalb","f_sample","f_saveevery","f_spike"];
 const ARCH_IDS = ["f_d_model","f_layers","f_heads","f_head_dim","f_experts",
                   "f_topk","f_edff","f_shexperts","f_shdff","f_vocab",
@@ -3119,6 +3153,19 @@ function fillModelInfo(hub, metrics) {
     label += `\nresume: ${rv}` +
       (SUMMARY && SUMMARY.resumed_from ? " (checkpoint arch wins)" : "");
   }
+  const runCfg = hub.busy && metrics && metrics.config ? metrics.config : null;
+  const requestedDev = (runCfg && (runCfg.device_requested || runCfg.device)) ||
+    (hub.last_settings || {}).device || "auto";
+  const statusDev = (hub.status || {}).device;
+  const resolvedDev = (runCfg && runCfg.device) || statusDev ||
+    (requestedDev === "auto" ? ((hub.devices || {}).cuda ? "cuda" : "cpu")
+                              : requestedDev);
+  const resolvedName = (runCfg && runCfg.device_name) ||
+    (hub.status || {}).device_name ||
+    (resolvedDev === "cuda" ? ((hub.devices || {}).name || "CUDA device") : "CPU");
+  label += `\ndevice ${requestedDev}` +
+    (requestedDev !== resolvedDev ? ` -> ${resolvedDev}` : "") +
+    ` (${resolvedName})`;
   if (!info) {
     el("model_info").textContent = summaryFailed
       ? `${label}\n(summary unavailable - change a setting to retry` +
@@ -3192,6 +3239,7 @@ function fillSettingsOnce(hub) {
   if (ls.eval_every != null) el("f_eval").value = ls.eval_every;
   if (ls.save != null) el("f_save").checked = !!ls.save;
   if (ls.resume != null) el("f_resume").value = ls.resume;
+  setSelect("f_device", ls.device || "auto");
   if (ls.min_lr_ratio != null) el("f_minlr").value = ls.min_lr_ratio;
   if (ls.rope_scale != null) el("f_ropescale").value = ls.rope_scale;
   if (ls.z_loss_coef != null) el("f_zcoef").value = ls.z_loss_coef;
@@ -3231,7 +3279,32 @@ function fillSettingsOnce(hub) {
   refreshArchUI();
 }
 
+function renderDeviceInfo(hub) {
+  const sel = el("f_device");
+  if (!sel) return;
+  const info = (hub && hub.devices) || {};
+  const cudaOpt = Array.from(sel.options || []).find(o => o.value === "cuda");
+  if (cudaOpt) {
+    cudaOpt.disabled = !info.cuda;
+    cudaOpt.textContent = info.cuda
+      ? `cuda (${info.name || "available"})` : "cuda (unavailable)";
+  }
+  if (!info.cuda && sel.value === "cuda") sel.value = "auto";
+  const resolved = sel.value === "auto" ? (info.cuda ? "cuda" : "cpu") : sel.value;
+  const detail = el("f_device_info");
+  if (!detail) return;
+  if (info.cuda) {
+    const count = +info.count || 0;
+    detail.textContent = `CUDA available: ${info.name || "device"}` +
+      (count > 1 ? ` (+${count - 1} more)` : "") +
+      `; selected mode uses ${resolved}.`;
+  } else {
+    detail.textContent = "CUDA unavailable on this host; auto and cpu run on CPU.";
+  }
+}
+
 function updateControls(hub, metrics) {
+  renderDeviceInfo(hub);
   const busy = !!hub.busy;
   const st = metrics ? metrics.status : null;
   const stale = !st || (metrics.now - st.t) > 60;
@@ -3259,15 +3332,22 @@ function updateControls(hub, metrics) {
     ? batch * info.activation_state_gib_per_batch : 0;
   const need = staticNeed == null ? null
     : staticNeed + batch * block * baselinePerToken * parallelFactor + stateNeed;
-  const avail = hub.available_gib || 8;
+  const devInfo = hub.devices || {};
+  const requestedDevice = el("f_device").value || "auto";
+  const resolvedDevice = requestedDevice === "auto"
+    ? (devInfo.cuda ? "cuda" : "cpu") : requestedDevice;
+  const onCuda = resolvedDevice === "cuda";
+  const avail = onCuda ? (+hub.vram_gib || 0) : (hub.available_gib || 8);
+  const budget = onCuda ? "GiB VRAM" : "GiB RAM";
+  const where = onCuda ? (devInfo.name || "this GPU") : "this machine";
   const fits = need == null || need <= avail;
   let msg = "";
   if (!fits) {
     msg = batch <= 1
-      ? `${preset} needs ~${need.toFixed(1)} GiB but only ~${avail.toFixed(1)} GiB is available - no batch size fits. Use spec32 (or a machine with more RAM).`
-      : `${preset} at batch ${batch} needs ~${need.toFixed(1)} GiB but only ~${avail.toFixed(1)} GiB is available; try batch 1.`;
+      ? `${preset} needs ~${need.toFixed(1)} ${budget} but only ~${avail.toFixed(1)} ${budget} is available on ${where} - no batch size fits. Use spec32 (or a device with more ${onCuda ? "VRAM" : "RAM"}).`
+      : `${preset} at batch ${batch} needs ~${need.toFixed(1)} ${budget} but only ~${avail.toFixed(1)} ${budget} is available on ${where}; try batch 1${onCuda ? " or close other GPU apps" : ""}.`;
   } else if (need > avail * 0.92) {
-    msg = `tight fit: ~${need.toFixed(1)} GiB vs ~${avail.toFixed(1)} GiB available - close other apps to avoid an OOM kill`;
+    msg = `tight fit: ~${need.toFixed(1)} ${budget} vs ~${avail.toFixed(1)} ${budget} available on ${where} - close other ${onCuda ? "GPU apps" : "apps"} to avoid an OOM kill`;
   }
   el("b_start").disabled = busy || !fits;
   el("b_start").title = msg;
@@ -3643,6 +3723,7 @@ el("b_start").onclick = () => {
     warmup_steps: +el("f_warmup").value,
     weight_decay: +el("f_wd").value,
     adam_states: el("f_states").value,
+    device: el("f_device").value,
     eval_every: +el("f_eval").value,
     save: el("f_save").checked,
     resume: el("f_resume").value.trim() || null,
@@ -3732,6 +3813,7 @@ el("f_compat_target").addEventListener("change", () => {
 });
 refreshArchUI();
 el("f_resume").addEventListener("input", scheduleSummary);
+el("f_device").addEventListener("change", () => { if (HUB) renderDeviceInfo(HUB); });
 el("f_dataset").onchange = syncVocabFromDataset;
 el("f_vocab").addEventListener("input", syncDatasetFromVocab);
 bindDiag();
@@ -4302,6 +4384,7 @@ el("b_bp_train").onclick = () => {
       warmup_steps: +el("f_warmup").value,
       weight_decay: +el("f_wd").value,
       adam_states: el("f_states").value,
+      device: el("f_device").value,
       eval_every: +el("f_eval").value,
       save: el("f_save").checked,
       resume: null,
@@ -4853,6 +4936,11 @@ class Handler(BaseHTTPRequestHandler):
             from presets import PRESETS, _load_user_presets
             presets = list(PRESETS)
             presets += [p for p in self.server.hub.summaries if p not in presets]
+            devices = getattr(hub, "devices", None) or device_details()
+            vram_gib = None
+            if devices.get("cuda"):
+                probe = getattr(hub, "_vram_gib", None)
+                vram_gib = probe() if probe else free_vram_gib()
             body = json.dumps({
                 "now": time.time(),
                 "active_run": hub.state.get("active_run"),
@@ -4861,6 +4949,8 @@ class Handler(BaseHTTPRequestHandler):
                 "active_summary": hub.active_run_summary(),
                 "last_settings": hub.state.get("last_settings", {}),
                 "available_gib": hub._available_gib(),
+                "devices": devices,
+                "vram_gib": vram_gib,
                 "summaries": hub.summaries,
                 "presets": presets,
                 "user_presets": list(_load_user_presets()),
