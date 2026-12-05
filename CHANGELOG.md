@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
+
+### Fixed
+
+- CI tests no longer depend on generated datasets or gitignored user presets:
+  restricted-Qwen parity falls back to a synthetic tokenizer fixture, and the
+  summary smoke test uses the built-in `spec8` preset.
+- `train.py --summary-only` no longer requires a `train.bin` dataset.
+
 ## [0.1.0] - 2026-12-04
 
 First tagged snapshot of the workbench.
