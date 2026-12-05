@@ -156,13 +156,12 @@ def summary_init_smoke():
     torch.nn.init.normal_ = fail_init
     torch.nn.init.zeros_ = fail_init
     try:
-        info = summarize_config(build_config("qwen-moe-shallow65k"),
-                                "qwen-moe-shallow65k")
+        info = summarize_config(build_config("spec8"), "spec8")
     finally:
         torch.nn.init.normal_ = original_normal
         torch.nn.init.zeros_ = original_zeros
     assert info["n_layer"] == 8
-    assert info["n_experts"] == 96
+    assert info["n_experts"] == 128
     assert info["total_params"] > 0
     assert info["active_per_token"] > 0
 
