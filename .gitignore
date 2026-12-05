@@ -4,6 +4,9 @@ __pycache__/
 *.log
 .DS_Store
 .local-docs/
+.pytest_cache/
+.ruff_cache/
+node_modules/
 
 data/raw/*
 data/processed/*

@@ -10,6 +10,13 @@ Mythmaker is a local-first workbench for training GPT-style language models from
 
 Datasets, checkpoints, exported models, and run logs are generated locally and ignored by Git. A fresh checkout contains code only.
 
+## Documentation
+
+- [Architecture](docs/architecture.md) — how the pieces fit together.
+- [Glossary](GLOSSARY.md) — the project's vocabulary.
+- [Development](docs/development.md) — setup, workflow, and releases.
+- [Architecture decisions](docs/adr/) — settled trade-offs.
+
 ## Requirements
 
 - Linux or another POSIX environment. The launcher and training scripts are not designed for Windows.
@@ -213,20 +220,21 @@ Export examples:
 
 ## Tests
 
+Run everything through pytest:
+
 ```bash
-.venv/bin/python scripts/test_dashboard_completeness.py
-.venv/bin/python scripts/test_device_support.py
-.venv/bin/python scripts/test_blueprint.py
-.venv/bin/python scripts/test_gguf_parity.py
-.venv/bin/python scripts/test_hf_parity.py
-.venv/bin/python scripts/test_mamba_mixer.py
-.venv/bin/python scripts/test_preprocess_resume.py
-.venv/bin/python scripts/test_preprocess_sigkill.py
-.venv/bin/python scripts/test_tokenizer_utils.py
-.venv/bin/python scripts/test_training_status.py
+.venv/bin/python -m pytest
 ```
 
-The JavaScript chart harness needs a metrics file and the served page script:
+`tests/test_scripts.py` wraps the standalone checks in `scripts/test_*.py` and
+drives the JavaScript chart harness from `scripts/dashboard.py` plus a committed
+metrics fixture. To run a single script directly:
+
+```bash
+.venv/bin/python scripts/test_blueprint.py
+```
+
+The JavaScript chart harness can also be run by hand against a live server:
 
 ```bash
 curl -s http://localhost:8000/ | sed -n '/<script>/,/<\/script>/p' | sed '1d;$d' > /tmp/dash.js
@@ -257,6 +265,12 @@ DASH_JS=/tmp/dash.js node scripts/test_dashboard_charts.js runs/my-run/metrics.j
 ```text
 Mythmaker.sh                 launcher for the local dashboard
 requirements.txt             pinned Python dependencies
+requirements-dev.txt         test/lint/hook tooling
+pytest.ini                   pytest configuration
+GLOSSARY.md                  project vocabulary
+VERSION                      release version
+tests/                       pytest wrapper and fixtures
+docs/                        architecture, development, and ADRs
 models/moe_gpt.py            model definitions, routing, mixers, RoPE/YaRN
 scripts/dashboard.py         browser UI and local HTTP server
 scripts/device_support.py    CPU/CUDA detection, resolution, and VRAM probe

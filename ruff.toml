@@ -1,0 +1,26 @@
+target-version = "py310"
+line-length = 88
+
+extend-exclude = [
+  ".local-docs",
+  ".venv",
+  "data",
+  "models",
+  "runs",
+  "scripts/vendor",
+]
+
+[lint]
+# Conservative baseline. These catch real bugs (undefined names, bad syntax,
+# broken comparisons) without drowning in style churn on a codebase that grew
+# up without a linter. Tighten the ignore list as files get touched.
+select = ["E4", "E7", "E9", "F"]
+ignore = [
+  "E402",  # scripts prepend sys.path before local imports, by design
+  "E702",  # legacy: semicolons
+  "E731",  # legacy: lambda assignment
+  "E741",  # legacy: ambiguous variable names (l)
+  "F401",  # legacy: unused imports; remove opportunistically
+  "F811",  # legacy: shadowed imports (dashboard PRESETS)
+  "F841",  # legacy: unused locals
+]

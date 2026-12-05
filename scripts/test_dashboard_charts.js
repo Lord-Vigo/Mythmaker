@@ -25,6 +25,12 @@ const idsWithEl = new Set([
     "f_mamba_combine", "f_dense_target", "f_position_type", "f_dense_dff",
    "f_compat_target", "arch_compat",
 
+   "f_device", "f_device_info", "f_run_name", "f_anchor", "f_auxcoef",
+   "f_cechunk", "f_eval", "f_evalb", "f_gradckpt", "f_lr", "f_minlr",
+   "f_prer", "f_ropescale", "f_sample", "f_save", "f_saveevery", "f_seed",
+   "f_spike", "f_steps", "f_sticky", "f_stickywin", "f_warmup", "f_wd",
+   "f_zcoef", "f_amp", "ckpts",
+
    "f_cache", "f_telemetry", "f_televery", "f_telegrad", "f_teleattn",
    "f_rms", "f_shexgate", "f_attnbias", "f_renorm",
 
