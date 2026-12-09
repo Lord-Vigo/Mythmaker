@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- HF safetensors export now supports qwen2moe-compatible MoE checkpoints,
+  loading as `Qwen2MoeForCausalLM`. The GGUF and HF exporters share one
+  qwen2moe compatibility contract.
+
+### Fixed
+
+- Dashboard/train launches no longer fail at argument parsing: boolean
+  architecture overrides are emitted as `--flag 0|1`, int8 Adam states use
+  `--int8-states`, `--rope-scale` stays resume-only, and `--save` reaches
+  `train.py` so final checkpoints are written. Fixes #36.
+- Interrupted preprocessing builds stay visible in the dataset list before
+  `train.bin` exists, so they can be resumed. Fixes #37.
+- Training on a named dataset now passes `--data-dir <path>` (previously the
+  launcher emitted the invalid `--dataset` flag), and the dashboard follows a
+  newly launched run even if it exits immediately, so `watching` matches
+  `active run`. Fixes #38.
+
 ## [0.1.1] - 2026-12-05
 
 ### Fixed

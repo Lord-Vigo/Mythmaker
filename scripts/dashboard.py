@@ -37,6 +37,9 @@ from graph_plan import (GRAPH_PLAN_VERSION, MAX_N_LAYER, UI_GRAPH_EDGE_LIMIT,
 from device_support import (device_details, device_name, free_vram_gib,
                             resolve_device)
 from presets import PRESETS
+import dataset_artifacts
+from run_launch import build_run_argv, estimate_required_gib, normalize_graph_plan, normalize_settings
+import run_protocol
 
 RUN_NAME_ARG_KEYS = ("preset", "steps", "batch_size", "block_size", "lr",
                      "warmup_steps", "weight_decay", "adam_states",
@@ -271,7 +274,7 @@ class Hub:
         run = self.state.get("active_run")
         if not run:
             return None
-        st = self.tail_for(run).status()
+        st = run_protocol.read_status(RUNS_DIR / run)
         now = time.time()
         if st is None:
             pid = self.state.get("active_pid")
@@ -280,33 +283,31 @@ class Hub:
             if pid is None and now - self.state.get("active_started_at", 0) > 120:
                 return {"status": "dead", "step": 0, "pid": None, "t": now}
             return None
-        if now - st.get("t", 0) > 90:
-            pid = st.get("pid") or self.state.get("active_pid")
-            if pid and not self._pid_alive(pid):
-                return {"status": "dead", "step": st.get("step", 0),
-                        "pid": pid, "t": now}
+        status = run_protocol.classify_status(st, now=now, pid_alive=self._pid_alive)
+        if status != st.get("status"):
+            out = dict(st)
+            out["status"] = status
+            out["t"] = now
+            return out
         return st
 
     def status_for(self, run: str) -> dict | None:
         """Status for any viewed run, including stale heartbeats from dead pids."""
         active = self.state.get("active_run") == run
-        st = self.active_status() if active else self.tail_for(run).status()
-        if st and st.get("status") in ("initializing", "running", "paused") \
-                and time.time() - st.get("t", 0) > 90:
-            pid = st.get("pid") or (self.state.get("active_pid") if active else None)
-            if pid and not self._pid_alive(pid):
-                return {"status": "dead", "step": st.get("step", 0),
-                        "pid": pid, "t": time.time(), "error": st.get("error")}
+        st = self.active_status() if active else run_protocol.read_status(RUNS_DIR / run)
+        status = run_protocol.classify_status(st, pid_alive=self._pid_alive)
+        if st is None:
+            return None
+        if status != st.get("status"):
+            out = dict(st)
+            out["status"] = status
+            out["t"] = time.time()
+            return out
         return st
 
     @staticmethod
     def _pid_alive(pid) -> bool:
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                state = f.read().split(") ", 1)[1].split(" ", 1)[0]
-            return state != "Z"  # zombies are dead and must be reaped
-        except (OSError, IndexError):
-            return False
+        return run_protocol.pid_is_live_training(pid)
 
     def _reap_active(self) -> None:
         """Reap the active child so it cannot linger as a zombie (a zombie
@@ -338,9 +339,10 @@ class Hub:
             return False
         self._reap_active()  # collect exited children (zombie prevention)
         st = self.active_status()
-        if st and st.get("status") in ("stopped", "finished", "dead"):
+        status = run_protocol.classify_status(st)
+        if status in ("stopped", "finished", "dead", "unknown"):
             return False
-        if st and st.get("status") in ("running", "paused", "initializing"):
+        if status in ("running", "paused", "initializing"):
             return True
         # covers the pre-heartbeat window before any pid was recorded
         return time.time() - self.state.get("active_started_at", 0) < 600
@@ -406,28 +408,12 @@ class Hub:
         return PROJECT_ROOT / "data" / "processed"
 
     def _preproc_artifacts(self, out_dir: Path | None) -> dict:
-        out = {}
-        for name in ("tokenizer.json", "train.bin", "val.bin", "meta.json"):
-            path = out_dir / name if out_dir else None
-            try:
-                stat = path.stat() if path else None
-            except OSError:
-                stat = None
-            out[name] = None if stat is None else {
-                "size": stat.st_size, "mtime": stat.st_mtime}
-        return out
+        if not out_dir:
+            return {name: None for name in ("tokenizer.json", "train.bin", "val.bin", "meta.json")}
+        return dataset_artifacts.artifact_status(out_dir)
 
     def _preproc_progress(self, st: dict) -> dict | None:
-        pid = st.get("pid")
-        if not pid:
-            return None
-        try:
-            data = json.loads((RUNS_DIR / "preprocess" / "progress.json").read_text())
-        except (OSError, json.JSONDecodeError):
-            return None
-        if data.get("pid") != pid:
-            return None
-        return data
+        return dataset_artifacts.progress_state(RUNS_DIR / "preprocess" / "progress.json", st.get("pid"))
 
     def _preproc_duration(self, st: dict, progress: dict | None,
                           artifacts: dict, running: bool) -> float | None:
@@ -449,145 +435,22 @@ class Hub:
                     return max(0.0, float(st[k]))
             except (TypeError, ValueError):
                 pass
-        meta_path = (self._preproc_out_dir(st) or Path()) / "meta.json"
         if artifacts.get("meta.json"):
-            try:
-                meta = json.loads(meta_path.read_text())
-                for k in ("duration_s", "elapsed_s", "elapsed"):
-                    if meta.get(k) is not None:
+            meta = dataset_artifacts.meta_state(self._preproc_out_dir(st) or Path())
+            for k in ("duration_s", "elapsed_s", "elapsed"):
+                try:
+                    if (meta or {}).get(k) is not None:
                         return max(0.0, float(meta[k]))
-            except (OSError, json.JSONDecodeError, TypeError, ValueError):
-                pass
+                except (TypeError, ValueError):
+                    pass
         return None
 
     def _preproc_phase(self, st: dict, progress: dict | None,
                        artifacts: dict, running: bool,
                        duration_s: float | None = None) -> dict:
-        if not running:
-            build = self._preproc_build_state(self._preproc_out_dir(st))
-            build_status = str(build.get("status") or "") if build else ""
-            meta_status = None
-            if (artifacts.get("meta.json") or {}).get("size"):
-                meta_path = (self._preproc_out_dir(st) or Path()) / "meta.json"
-                try:
-                    meta_status = str(json.loads(meta_path.read_text()).get("status") or "")
-                except (OSError, json.JSONDecodeError, TypeError, ValueError):
-                    meta_status = ""
-            if build_status in ("building", "interrupted", "error") \
-                    or (meta_status and meta_status != "ok"):
-                reason = build_status or meta_status
-                detail = f"build {reason} - resume with a fresh build/checkpoint"
-                if duration_s:
-                    detail += f" | ran {self._fmt_preproc_duration(duration_s)}"
-                return {"code": "interrupted", "label": "interrupted",
-                        "detail": detail,
-                        "percent": None, "indeterminate": False}
-            if (artifacts.get("meta.json") or {}).get("size"):
-                detail = "dataset artifacts are present"
-                if duration_s:
-                    detail += f" | took {self._fmt_preproc_duration(duration_s)}"
-                return {"code": "finished", "label": "finished",
-                        "detail": detail,
-                        "percent": 1.0, "indeterminate": False}
-            return {"code": "idle", "label": "idle",
-                    "detail": "no preprocessing run active",
-                    "percent": None, "indeterminate": False}
-        if progress:
-            code = str(progress.get("phase") or "working")
-            pct = progress.get("percent")
-            if pct is None and progress.get("total_tokens") is not None \
-                    and progress.get("target_tokens"):
-                try:
-                    pct = min(1.0, float(progress["total_tokens"]) /
-                              float(progress["target_tokens"]))
-                except (TypeError, ValueError, ZeroDivisionError):
-                    pct = None
-            if pct is None and progress.get("chars") is not None \
-                    and progress.get("target_chars"):
-                try:
-                    pct = min(1.0, float(progress["chars"]) /
-                              float(progress["target_chars"]))
-                except (TypeError, ValueError, ZeroDivisionError):
-                    pct = None
-            bits = []
-            if progress.get("group"):
-                bits.append(str(progress["group"]))
-            if progress.get("docs") is not None:
-                try:
-                    bits.append(f"{int(progress['docs']):,} docs")
-                except (TypeError, ValueError):
-                    pass
-            if progress.get("total_tokens") is not None:
-                try:
-                    tok = f"{int(progress['total_tokens']):,} tok"
-                    if pct is not None:
-                        tok += f" ({pct * 100:.0f}%)"
-                    bits.append(tok)
-                except (TypeError, ValueError):
-                    pass
-            if progress.get("rate"):
-                try:
-                    bits.append(f"{float(progress['rate']):,.0f} docs/s")
-                except (TypeError, ValueError):
-                    pass
-            if progress.get("chars") is not None:
-                chars = self._fmt_preproc_bytes(progress["chars"])
-                if progress.get("target_chars"):
-                    chars += " / " + self._fmt_preproc_bytes(
-                        progress["target_chars"])
-                bits.append(chars)
-            if progress.get("groups_done") and progress.get("groups_total"):
-                bits.append(f"group {progress['groups_done']}/{progress['groups_total']}")
-            if progress.get("out"):
-                bits.append(str(progress["out"]))
-            if progress.get("dry_run") and code != "done":
-                bits.append("dry run")
-            if code in ("done", "error") and duration_s:
-                bits.append(f"took {self._fmt_preproc_duration(duration_s)}")
-            return {"code": code, "label": code.replace("_", " "),
-                    "detail": " | ".join(bits) or "working",
-                    "percent": pct, "indeterminate": pct is None}
-        args = st.get("args") or {}
-        tokenizer_file = artifacts.get("tokenizer.json")
-        train = artifacts.get("train.bin")
-        val = artifacts.get("val.bin")
-        meta = artifacts.get("meta.json")
-        if meta and (train or val):
-            return {"code": "finalizing", "label": "writing final metadata",
-                    "detail": "meta.json written; finishing up",
-                    "percent": 1.0, "indeterminate": False}
-        if train or val:
-            pct = None
-            try:
-                target = float(args.get("target_tokens") or 0)
-                vocab = int(args.get("vocab_size") or 50257)
-                width = 4 if vocab > 65535 else 2
-                if target > 0:
-                    total_bytes = (train or {}).get("size", 0) + \
-                        (val or {}).get("size", 0)
-                    pct = min(1.0, total_bytes / width / target)
-            except (TypeError, ValueError, ZeroDivisionError):
-                pct = None
-            bits = []
-            if train:
-                bits.append("train.bin " + self._fmt_preproc_bytes(train["size"]))
-            if val:
-                bits.append("val.bin " + self._fmt_preproc_bytes(val["size"]))
-            return {"code": "tokenizing", "label": "tokenizing",
-                    "detail": " | ".join(bits), "percent": pct,
-                    "indeterminate": pct is None}
-        if args.get("tokenizer") in ("custom-bpe", "qwen2-restricted") \
-                and not tokenizer_file:
-            return {"code": "tokenizer", "label": "sampling / training tokenizer",
-                    "detail": "silent stage in this run; no log output expected yet",
-                    "percent": None, "indeterminate": True}
-        if tokenizer_file:
-            return {"code": "planning", "label": "measuring density / planning",
-                    "detail": "tokenizer.json ready; preparing tokenization",
-                    "percent": None, "indeterminate": True}
-        return {"code": "starting", "label": "starting",
-                "detail": "waiting for preprocess.py status",
-                "percent": None, "indeterminate": True}
+        out_dir = self._preproc_out_dir(st)
+        return dataset_artifacts.preproc_phase(out_dir, running, st=st, progress=progress,
+                                               duration_s=duration_s)
 
     def preproc_alive(self) -> bool:
         st = self.preproc_state or {}
@@ -673,141 +536,23 @@ class Hub:
         return tuple(parts)
 
     def datasets(self) -> dict:
-        """Dataset dirs under data/, keyed by path relative to data/.
-
-        'processed' is the legacy flat dir; preprocess --out writes
-        'datasets/<name>'. Dirs with train.bin are listed even if meta.json
-        is missing/incomplete so interrupted builds still appear in the UI.
-        """
+        """Dataset dirs under data/, keyed by path relative to data/."""
         key = self._dataset_scan_key()
-        cached = getattr(self, "_datasets_cache", None)
-        if cached and cached["key"] == key:
-            return cached["value"]
+        cache = getattr(self, "_datasets_cache", None)
+        if cache and cache.get("key") == key:
+            return cache["value"]
         out = {}
 
-        def infer_meta(d, existing=None, allow_incomplete=False):
-            m = dict(existing or {})
-            train = d / "train.bin"
-            val = d / "val.bin"
-            if not train.exists() and not allow_incomplete:
-                return None
-            tok = None
-
-            def tokenizer():
-                nonlocal tok
-                if tok is None:
-                    try:
-                        tok = json.loads((d / "tokenizer.json").read_text())
-                    except (OSError, json.JSONDecodeError):
-                        tok = {}
-                return tok
-
-            vocab = m.get("vocab_size")
-            if not vocab:
-                data = tokenizer()
-                added = data.get("added_tokens") or []
-                mv = (data.get("model") or {}).get("vocab") or {}
-                top = max([t.get("id", -1) for t in added] + list(mv.values()) + [-1])
-                if top >= 0:
-                    vocab = int(top) + 1
-            m.setdefault("vocab_size", vocab)
-            dtype = m.get("dtype")
-            if not dtype and vocab:
-                dtype = "uint16" if int(vocab) <= 65535 else "uint32"
-            m.setdefault("dtype", dtype or "uint16")
-            itemsize = 2 if m["dtype"] == "uint16" else 4
-            try:
-                m.setdefault("train_tokens", train.stat().st_size // itemsize)
-            except OSError:
-                pass
-            try:
-                if val.exists():
-                    m.setdefault("val_tokens", val.stat().st_size // itemsize)
-            except OSError:
-                pass
-            eot = m.get("eot_token_id")
-            if eot is None:
-                data = tokenizer()
-                for t in data.get("added_tokens") or []:
-                    if t.get("content") in ("<|endoftext|>", "<|eot|>"):
-                        eot = t.get("id")
-                if eot is None and data.get("model", {}).get("type") == "BPE":
-                    eot = (int(vocab) - 1) if vocab else None
-            if eot is not None:
-                m.setdefault("eot_token_id", int(eot))
-            m.setdefault("tokenizer", "unknown")
-            m.setdefault("total_documents", None)
-            files = m.get("files") if isinstance(m.get("files"), dict) else {}
-            files.setdefault("train", str(train))
-            if val.exists():
-                files.setdefault("val", str(val))
-            m["files"] = files
-            return m
-
         def add(name: str, d):
-            build = self._preproc_build_state(d)
-            train = d / "train.bin"
-            if not train.exists() and not build:
+            insp = dataset_artifacts.inspect_dataset(d)
+            if insp is None:
                 return
-            meta_path = d / "meta.json"
-            meta = None
-            incomplete = False
-            reason = ""
-            try:
-                meta = json.loads(meta_path.read_text())
-            except FileNotFoundError:
-                incomplete = True
-                reason = "meta.json missing (build interrupted/incomplete)"
-            except (OSError, json.JSONDecodeError):
-                incomplete = True
-                reason = "meta.json unreadable"
-            if build:
-                status = str(build.get("status") or "")
-                if status in ("building", "interrupted", "error"):
-                    incomplete = True
-                    reason = f"build {status}: resume with --resume or rebuild"
-            if meta:
-                status = str(meta.get("status") or "")
-                if status and status != "ok":
-                    incomplete = True
-                    if not reason:
-                        reason = str(meta.get("incomplete_reason") or f"meta status {status}")
-                if meta.get("recovered"):
-                    incomplete = True
-                    if not reason:
-                        reason = str(meta.get("recovered_reason") or "recovered metadata")
-                if meta.get("incomplete"):
-                    incomplete = True
-                    if not reason:
-                        reason = str(meta.get("incomplete_reason") or "dataset marked incomplete")
-                if not meta.get("finished_at"):
-                    incomplete = True
-                    if not reason:
-                        reason = "meta.json has no finished_at (unfinished build)"
-                if not (d / "samples.json").exists():
-                    incomplete = True
-                    if not reason:
-                        reason = "samples.json missing (unfinished build)"
-                try:
-                    meta_mtime = meta_path.stat().st_mtime
-                    for bin_name in ("train.bin", "val.bin"):
-                        bin_path = d / bin_name
-                        if bin_path.exists() and bin_path.stat().st_mtime > meta_mtime:
-                            incomplete = True
-                            reason = f"{bin_name} is newer than meta.json (stale build)"
-                except OSError:
-                    pass
-            meta = infer_meta(d, meta, allow_incomplete=bool(build))
-            if meta is None:
-                return
-            if incomplete:
-                meta["incomplete"] = True
-                meta["incomplete_reason"] = reason
-            out[name] = {"path": str(d),
-                         "train_tokens": meta.get("train_tokens"),
-                         "val_tokens": meta.get("val_tokens"),
-                         "docs": meta.get("total_documents"),
-                         "incomplete": bool(meta.get("incomplete")),
+            meta = insp["meta"]
+            out[name] = {"path": insp["path"],
+                         "train_tokens": insp["train_tokens"],
+                         "val_tokens": insp["val_tokens"],
+                         "docs": insp["docs"],
+                         "incomplete": insp["incomplete"],
                          "meta": meta}
 
         add("processed", PROJECT_ROOT / "data" / "processed")
@@ -1057,161 +802,42 @@ class Hub:
             return False, ("dataset preprocessing is running - can't start "
                            "training until it finishes (train.bin is being "
                            "rewritten)")
-        from presets import PRESETS
-        preset = settings.get("preset")
-        if preset not in PRESETS:
-            return False, f"unknown preset {preset!r}"
         try:
-            steps = max(1, int(settings["steps"]))
-            batch_size = max(1, int(settings["batch_size"]))
-            block_size = max(16, int(settings["block_size"]))
-            lr = float(settings["lr"])
-            warmup = max(0, int(settings.get("warmup_steps", 200)))
-            wd = float(settings.get("weight_decay", 0.1))
-            min_lr_ratio = float(settings.get("min_lr_ratio", 0.1))
+            norm = normalize_settings(settings)
+        except (KeyError, ValueError, TypeError, AssertionError) as e:
+            return False, str(e) if str(e) else "invalid settings"
+        preset = norm["preset"]
 
-            def opt_float(key):
-                v = settings.get(key)
-                return float(v) if v not in (None, "") else None
-
-            def opt_int(key):
-                v = settings.get(key)
-                return max(0, int(v)) if v not in (None, "") else None
-
-            z_loss_coef = opt_float("z_loss_coef")
-            aux_loss_coef = opt_float("aux_loss_coef")
-            sticky_loss_coef = opt_float("sticky_loss_coef")
-            sticky_anchor_coef = opt_float("sticky_anchor_coef")
-            prerouter_loss_coef = opt_float("prerouter_loss_coef")
-            sticky_window = opt_int("sticky_window")
-            cache_experts = opt_int("cache_experts")
-            telemetry_detail = settings.get("telemetry_detail") or "compact"
-            if telemetry_detail not in ("off", "compact", "full"):
-                telemetry_detail = "compact"
-            telemetry_every = opt_int("telemetry_every")
-            telemetry_grad_samples = opt_int("telemetry_grad_samples")
-            telemetry_attn_tokens = opt_int("telemetry_attn_tokens")
-            dropout = opt_float("dropout")
-            rope_scale = opt_float("rope_scale")
-            ce_chunk = (None if settings.get("ce_chunk") in (None, "")
-                        else max(1, int(settings["ce_chunk"])))
-            seed = (1337 if settings.get("seed") in (None, "")
-                    else int(settings["seed"]))
-            amp = settings.get("amp") or "auto"
-            if amp not in ("auto", "fp16", "bf16", "off"):
-                amp = "auto"
-            grad_ckpt = bool(settings.get("grad_ckpt", True))
-            eval_batches = max(1, int(settings.get("eval_batches", 1)))
-            sample_every = max(0, int(settings.get("sample_every", 0)))
-            save_every = max(0, int(settings.get("save_every", 0)))
-            spike_factor = max(0.0, float(settings.get("spike_factor", 2.0)))
-            eval_every = max(0, int(settings["eval_every"]))
-            states = settings.get("adam_states",
-                                  settings.get("adam_states_dtype", "int8"))
-            assert states in ("fp32", "bf16", "int8")
-            arch = {}
-            from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_KEYS,
-                                 ARCH_STRINGS, ARCH_ZERO_OK, PRESETS)
-            for k in (*ARCH_KEYS, *ARCH_ZERO_OK):
-                if settings.get(k) not in (None, ""):
-                    arch[k] = int(settings[k])
-            for k in ARCH_BOOLS:
-                if settings.get(k) not in (None, ""):
-                    arch[k] = bool(int(settings[k]))
-            for k in (*ARCH_ENUMS, *ARCH_STRINGS):
-                if settings.get(k) not in (None, ""):
-                    arch[k] = str(settings[k])
-            graph_plan = settings.get("graph_plan")
-            if graph_plan is not None:
-                try:
-                    if isinstance(graph_plan, str):
-                        graph_plan = json.loads(graph_plan)
-                    if graph_plan is None:
-                        raise ValueError("graph_plan must be an object")
-                    n_layer = int(arch.get("n_layer", PRESETS[preset]["n_layer"]))
-                    graph_plan = {
-                        "version": GRAPH_PLAN_VERSION,
-                        "layers": validate_graph_plan(graph_plan, n_layer,
-                                                      GRAPH_PLAN_VERSION),
-                    }
-                except (ValueError, TypeError) as e:
-                    return False, f"invalid graph_plan: {e}"
-            resume = self.resolve_ckpt(str(settings.get("resume") or "").strip())
-            if settings.get("resume") and resume is None:
-                return False, (f"checkpoint '{settings['resume']}' not found "
-                               f"(models/checkpoints/*.pt)")
-        except (KeyError, ValueError, TypeError, AssertionError):
-            return False, "invalid settings"
-
-        device_mode = str(settings.get("device") or "auto")
         try:
-            device = resolve_device(device_mode)
+            n_layer = int(norm["arch"].get("n_layer", PRESETS[preset]["n_layer"]))
+            norm["graph_plan"] = normalize_graph_plan(norm.get("graph_plan"), n_layer=n_layer)
+        except (ValueError, TypeError) as e:
+            return False, f"invalid graph_plan: {e}"
+        resume = self.resolve_ckpt(norm.get("resume") or "")
+        if norm.get("resume") and resume is None:
+            return False, (f"checkpoint '{norm['resume']}' not found "
+                           f"(models/checkpoints/*.pt)")
+        try:
+            device = resolve_device(norm["device"])
         except ValueError as e:
             return False, str(e)
         device_label = device_name(device)
 
-        run_name = (settings.get("run_name") or "").strip()
-        dataset = str(settings.get("dataset") or "processed")
+        run_name = norm["run_name"]
+        dataset = norm["dataset"]
         dss = self.datasets()
         if dataset not in dss:
             names = ", ".join(sorted(dss)) or "none - build one in Pre-Process"
             return False, f"unknown dataset {dataset!r} (available: {names})"
-        dmeta = (dss.get(dataset) or {}).get("meta") or {}
-        if dmeta.get("incomplete"):
-            return False, (f"dataset {dataset!r} is incomplete: "
-                           f"{dmeta.get('incomplete_reason', 'meta.json missing')}")
-
-        def meta_vocab(meta):
-            v = (meta or {}).get("vocab_size")
-            if v in (None, ""):
-                return None
-            try:
-                return int(v)
-            except (TypeError, ValueError):
-                return None
-
-        ds_vocab = meta_vocab(dmeta)
-        vocab_size = None
-        if settings.get("vocab_size") not in (None, ""):
-            try:
-                vocab_size = int(settings["vocab_size"])
-            except (TypeError, ValueError):
-                return False, "invalid vocab size"
-            if vocab_size < 1:
-                return False, "vocab size must be >= 1"
-            if ds_vocab and vocab_size != ds_vocab:
-                return False, (f"vocab size {vocab_size} does not match dataset "
-                               f"{dataset!r} ({ds_vocab}); pick a dataset built "
-                               f"with vocab {vocab_size} or clear the override")
-        def meta_int(meta, key):
-            v = (meta or {}).get(key)
-            if v in (None, ""):
-                return None
-            try:
-                return int(v)
-            except (TypeError, ValueError):
-                return None
-
-        ds_tok = str(dmeta.get("tokenizer") or "")
-        ds_eot = meta_int(dmeta, "eot_token_id")
-        if ds_eot is not None and ds_vocab and ds_eot >= ds_vocab:
-            return False, (f"dataset {dataset!r} EOT {ds_eot} is outside "
-                           f"vocab {ds_vocab}")
-        if dmeta.get("restricted_vocab") and not dmeta.get("tokenizer_sha256"):
-            return False, (f"restricted dataset {dataset!r} has no tokenizer "
-                           f"hash in meta.json")
-        if resume:
-            csum = self.ckpt_run_summary(resume) or {}
-            ckpt_cfg = csum.get("config") or {}
-            ckpt_vocab = meta_vocab(ckpt_cfg) or meta_vocab(csum)
-            if ckpt_vocab and ds_vocab and ckpt_vocab != ds_vocab:
-                return False, (f"checkpoint vocab {ckpt_vocab} does not match "
-                               f"dataset {dataset!r} ({ds_vocab}); pick the "
-                               f"matching dataset")
-            ckpt_tok = str(ckpt_cfg.get("tokenizer") or "")
-            if ckpt_tok and ds_tok and ckpt_tok != ds_tok:
-                return False, (f"checkpoint tokenizer {ckpt_tok!r} does not "
-                               f"match dataset {dataset!r} ({ds_tok!r})")
+        csum = self.ckpt_run_summary(resume) if resume else None
+        data_dir = Path((dss.get(dataset) or {}).get("path") or (PROJECT_ROOT / "data" / dataset))
+        vocab_override = norm["arch"].get("vocab_size")
+        try:
+            dataset_artifacts.validate_training_request(data_dir, vocab_override=vocab_override,
+                                                        resume_config=csum,
+                                                        meta=(dss.get(dataset) or {}).get("meta"))
+        except ValueError as e:
+            return False, str(e)
 
         if not run_name:  # auto: <preset>-run<N>
             n = 1
@@ -1222,36 +848,26 @@ class Hub:
         if run_dir.exists() and (run_dir / "metrics.jsonl").exists():
             return False, f"run name '{run_name}' already has metrics; pick another"
 
-        # memory guard: static params+states plus activations, which scale
-        # with batch x block (~4 MiB/token measured with checkpointed MoE +
-        # chunked CE). Block only when the estimate exceeds available RAM;
-        # borderline fits are allowed (warning shown in the UI).
         from moe_gpt import MoEConfig
-        from presets import (activation_estimate, resolve_mixer_plan,
-                             summarize_config, build_config)
+        from presets import build_config, resolve_mixer_plan, summarize_config
         try:
             if resume:
                 summary = self.ckpt_run_summary(resume)
                 cfg = (MoEConfig(**summary["config"]) if summary
                        and summary.get("config") else None)
-            elif arch or graph_plan:
-                cfg = build_config(preset, block_size=block_size,
-                                   overrides=arch)
-                if graph_plan is not None:
-                    apply_graph_plan(cfg, graph_plan)
+            elif norm["arch"] or norm["graph_plan"]:
+                cfg = build_config(preset, block_size=norm["block_size"],
+                                   overrides=norm["arch"])
+                if norm["graph_plan"] is not None:
+                    apply_graph_plan(cfg, norm["graph_plan"])
                     resolve_mixer_plan(cfg)
                 summary = summarize_config(cfg, None)
             else:
-                cfg = build_config(preset, block_size=block_size)
-                summary = self.summaries.get(preset) or summarize_config(
-                    cfg, preset)
-            need = (summary["mem_fp32_adam_int8_states"] if states == "int8"
-                    else summary["mem_fp32_adam_bf16_states"] if states == "bf16"
-                    else summary["mem_fp32_adam"]) if summary else None
-            if need is not None and cfg is not None:
-                need += activation_estimate(
-                    cfg, summary.get("effective_mixer_plan"), batch_size,
-                    block_size)["activation_estimate_gib"]
+                cfg = build_config(preset, block_size=norm["block_size"])
+                summary = self.summaries.get(preset) or summarize_config(cfg, preset)
+            need = estimate_required_gib(summary, cfg, adam_states=norm["adam_states"],
+                                         batch_size=norm["batch_size"],
+                                         block_size=norm["block_size"])
         except Exception as e:
             return False, f"invalid graph_plan/model settings: {e}"
         if need is not None:
@@ -1261,7 +877,7 @@ class Hub:
                 where = device_label
                 hint = (" - no batch size fits on this GPU; use a smaller preset "
                         "or a GPU with more VRAM"
-                        if batch_size <= 1 else
+                        if norm["batch_size"] <= 1 else
                         "; try batch 1 or close other GPU apps")
             else:
                 avail = self._available_gib()
@@ -1269,127 +885,90 @@ class Hub:
                 where = "this machine"
                 hint = (" - no batch size fits on this machine; use a smaller "
                         "preset (e.g. spec32) or a machine with more RAM"
-                        if batch_size <= 1 else "; try batch 1")
+                        if norm["batch_size"] <= 1 else "; try batch 1")
             if need > avail:
                 return False, (
-                    f"preset '{preset}' at batch {batch_size} needs ~{need:.1f} "
+                    f"preset '{preset}' at batch {norm['batch_size']} needs ~{need:.1f} "
                     f"GiB {budget} but only ~{avail:.1f} GiB is available on "
                     f"{where}{hint}.")
 
         run_dir.mkdir(parents=True, exist_ok=True)
         bp_path = None
-        bp_meta = settings.get("blueprint")
+        bp_meta = norm.get("blueprint")
         if isinstance(bp_meta, dict) and bp_meta.get("name"):
             bp_path = run_dir / "blueprint.json"
             bp_path.write_text(json.dumps(bp_meta, indent=2))
-        cmd = [sys.executable, "-u", "-B", str(SCRIPTS_DIR / "train.py"),
-               "--preset", preset, "--steps", str(steps),
-               "--batch-size", str(batch_size), "--block-size", str(block_size),
-               "--lr", str(lr), "--warmup-steps", str(warmup),
-               "--weight-decay", str(wd), "--min-lr-ratio", str(min_lr_ratio),
-               "--eval-every", str(eval_every),
-               "--eval-batches", str(eval_batches),
-               "--spike-factor", str(spike_factor), "--run-name", run_name,
-               "--seed", str(seed)]
-        cmd += ["--device", device_mode]
-        if sample_every:
-            cmd += ["--sample-every", str(sample_every)]
-        if save_every:
-            cmd += ["--save-every", str(save_every)]
-        if z_loss_coef is not None:
-            cmd += ["--z-loss-coef", str(z_loss_coef)]
-        if aux_loss_coef is not None:
-            cmd += ["--aux-loss-coef", str(aux_loss_coef)]
-        if sticky_loss_coef is not None:
-            cmd += ["--sticky-loss-coef", str(sticky_loss_coef)]
-        if sticky_anchor_coef is not None:
-            cmd += ["--sticky-anchor-coef", str(sticky_anchor_coef)]
-        if prerouter_loss_coef is not None:
-            cmd += ["--prerouter-loss-coef", str(prerouter_loss_coef)]
-        if sticky_window is not None:
-            cmd += ["--sticky-window", str(sticky_window)]
-        if cache_experts is not None:
-            cmd += ["--cache-experts", str(cache_experts)]
-        cmd += ["--telemetry-detail", telemetry_detail]
-        if telemetry_every is not None:
-            cmd += ["--telemetry-every", str(telemetry_every)]
-        if telemetry_grad_samples is not None:
-            cmd += ["--telemetry-grad-samples", str(telemetry_grad_samples)]
-        if telemetry_attn_tokens is not None:
-            cmd += ["--telemetry-attn-tokens", str(telemetry_attn_tokens)]
-        if dropout is not None:
-            cmd += ["--dropout", str(dropout)]
-        if ce_chunk is not None:
-            cmd += ["--ce-chunk", str(ce_chunk)]
-        if amp != "auto":
-            cmd += ["--amp", amp]
-        if not grad_ckpt:
-            cmd.append("--no-grad-ckpt")
-        if resume and rope_scale is not None:
-            # only effective with --resume (fresh runs use the preset's scale)
-            cmd += ["--rope-scale", str(rope_scale)]
-        if states == "int8":
-            cmd.append("--int8-states")
-        elif states == "bf16":
-            cmd += ["--adam-states-dtype", "bf16"]
-        for k, flag in (("d_model", "--d-model"), ("n_layer", "--n-layer"),
-                        ("n_heads", "--n-heads"), ("head_dim", "--head-dim"),
-                        ("n_experts", "--n-experts"), ("top_k", "--top-k"),
-                        ("expert_d_ff", "--expert-d-ff"),
-                        ("n_shared_experts", "--n-shared-experts"),
-                        ("shared_d_ff", "--shared-d-ff"),
-                        ("vocab_size", "--vocab-size"),
-                         ("n_big_experts", "--n-big-experts"),
-                         ("big_d_ff", "--big-d-ff"),
-                         ("prerouter_hidden", "--prerouter-hidden"),
-                         ("mamba_d_state", "--mamba-d-state"),
-                         ("mamba_d_conv", "--mamba-d-conv"),
-                          ("mamba_expand", "--mamba-expand"),
-                          ("mamba_dt_rank", "--mamba-dt-rank"),
-                          ("dense_d_ff", "--dense-d-ff")):
-
-            if k in arch:
-                cmd += [flag, str(arch[k])]
-        for k, flag in (("model_family", "--model-family"),
-                        ("mixer_type", "--mixer-type"),
-                        ("mixer_pattern", "--mixer-pattern"),
-                        ("mamba_norm", "--mamba-norm"),
-                         ("mamba_parallel_combine", "--mamba-parallel-combine"),
-                         ("dense_target", "--dense-target"),
-                         ("position_type", "--position-type")):
-
-            if k in arch and str(arch[k]) != "":
-                cmd += [flag, str(arch[k])]
-        for k, flag in (("rms_norm", "--rms-norm"),
-
-                        ("shared_expert_gate", "--shared-expert-gate"),
-                        ("attn_out_bias", "--attn-out-bias"),
-                        ("expert_renorm", "--expert-renorm")):
-            if k in arch:
-                cmd += [flag, str(int(arch[k]))]
-        if settings.get("save", True):
-            cmd.append("--save")
-        if resume:
-            cmd += ["--resume", resume]
-        if bp_path:
+        cmd = build_run_argv(python_exe=sys.executable, train_script=SCRIPTS_DIR / "train.py",
+                             settings=norm, run_name=run_name, resume=resume)
+        if bp_path is not None:
             cmd += ["--blueprint", str(bp_path)]
-        if graph_plan is not None:
-            cmd += ["--graph-plan", json.dumps(graph_plan, sort_keys=True)]
-        if dataset != "processed":
-            # named datasets from Pre-Process; legacy 'processed' is
-            # train.py's default so the flag stays off for it
-            cmd += ["--data-dir", str(PROJECT_ROOT / "data" / dataset)]
-        logf = open(run_dir / "stdout.log", "w")
+
+        log_path = run_dir / "train.log"
+        logf = open(log_path, "w")
         proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True,
-                                cwd=str(PROJECT_ROOT))
-        self._active_proc = proc  # keep the handle so we can reap it later
+                                start_new_session=True, cwd=str(PROJECT_ROOT))
+        self._active_proc = proc
         self.state["active_run"] = run_name
         self.state["active_pid"] = proc.pid
         self.state["active_started_at"] = time.time()
         self.state["last_settings"] = settings
         self.save_state()
-        return True, run_name
+        return True, f"started {run_name} (pid {proc.pid}, preset {preset}, device {device_label})"
+
+    def _preproc_signal(self, pid, sig) -> bool:
+        try:
+            pgid = os.getpgid(pid)
+        except OSError:
+            pgid = None
+        try:
+            if pgid == pid:
+                os.killpg(pgid, sig)
+            else:
+                os.kill(pid, sig)
+        except OSError:
+            return False
+        return True
+
+    def stop_preprocess(self) -> tuple[bool, str]:
+        if not self.preproc_alive():
+            self.preproc_state = {}
+            (RUNS_DIR / "preprocess" / "state.json").unlink(missing_ok=True)
+            return False, "preprocessing is not running"
+        st = self.preproc_state or {}
+        pid = st["pid"]
+        if not self._preproc_signal(pid, signal.SIGTERM):
+            return False, f"failed to signal pid {pid}"
+        deadline = time.monotonic() + PREPROC_STOP_GRACE_S
+        while self.preproc_alive() and time.monotonic() < deadline:
+            time.sleep(PREPROC_STOP_POLL_S)
+        forced = False
+        if self.preproc_alive():
+            if not self._preproc_signal(pid, signal.SIGKILL):
+                return False, f"failed to force-stop pid {pid}"
+            forced = True
+            deadline = time.monotonic() + PREPROC_STOP_FORCE_S
+            while self.preproc_alive() and time.monotonic() < deadline:
+                time.sleep(PREPROC_STOP_POLL_S)
+        if self.preproc_alive():
+            return False, f"pid {pid} did not stop"
+        stopped = dict(st)
+        try:
+            started = float(st.get("started") or 0)
+        except (TypeError, ValueError):
+            started = 0.0
+        stopped.pop("pid", None)
+        stopped["stopped"] = "forced" if forced else "signal"
+        stopped["stopped_at"] = time.time()
+        stopped["duration_s"] = max(0.0, time.time() - started)
+        self.preproc_state = stopped
+        self._preproc_proc = None
+        d = RUNS_DIR / "preprocess"
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / "state.json.tmp"
+        tmp.write_text(json.dumps(stopped, indent=2))
+        os.replace(tmp, d / "state.json")
+        return True, ("preprocessing force-stopped" if forced
+                      else "preprocessing stopped")
 
     def _preset_from_req(self, req: dict) -> tuple[bool, str, dict | None]:
         from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS,
@@ -1481,11 +1060,17 @@ class Hub:
         if not run_dir.exists():
             self.state["active_run"] = None
             return False, f"active run {run!r} no longer exists; cleared stale state"
-        run_dir.mkdir(parents=True, exist_ok=True)
-        ctl = run_dir / "control.json"
-        tmp = ctl.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"cmd": action, "requested_at": time.time()}))
-        os.replace(tmp, ctl)
+        st = self.status_for(run)
+        status = run_protocol.classify_status(st, pid_alive=self._pid_alive)
+        if status not in ("initializing", "running", "paused"):
+            return False, f"run is {status}"
+        if action in ("pause", "resume") and status == "initializing":
+            return False, "run is still initializing"
+        if action == "pause" and status == "paused":
+            return False, "run is already paused"
+        if action == "resume" and status != "paused":
+            return False, "run is not paused"
+        run_protocol.write_control(run_dir, action)
         return True, f"{action} sent to {run}"
 
 
@@ -2270,6 +1855,7 @@ let REPLAY_TIMER = null;
 let REPLAY_END = 0;
 let REPLAY_LAST = 0;
 let VIEW = null;          // run currently being charted
+let lastActiveRun = null; // last active_run seen, to follow newly launched runs
 let HUB = null;           // last /hub payload (for summaries)
 let SUMMARY = null;       // live /summary result for the current form state
 let sumReq = 0, sumTimer = null;
@@ -3639,10 +3225,16 @@ async function refresh() {
     } else if (SUMMARY === null && !summaryAttempted) {
       fetchSummary();
     }
-    if (hub.active_run && hub.busy && VIEW !== hub.active_run) {
+    if (hub.active_run && hub.active_run !== lastActiveRun) {
+      // a new run just launched: follow it even if it already exited, so an
+      // early failure is visible instead of a stale previously-watched run
+      stopReplay();
+      VIEW = hub.active_run;
+    } else if (hub.active_run && hub.busy && VIEW !== hub.active_run) {
       stopReplay();
       VIEW = hub.active_run;
     }
+    lastActiveRun = hub.active_run;
     try {
       updateControls(hub, metrics);
       fillModelInfo(hub, metrics);

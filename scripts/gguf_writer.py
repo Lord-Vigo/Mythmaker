@@ -30,7 +30,7 @@ import gguf
 import numpy as np
 import torch
 
-from graph_plan import graph_plan_blockers
+from exporters.qwen2moe_compat import check_exportable as _check_exportable
 
 Q8_0 = gguf.GGMLQuantizationType.Q8_0
 FTYPE = {"f32": 0, "f16": 1, "q8_0": 7}   # llama_ftype enum values
@@ -45,47 +45,7 @@ TOK_UNUSED = int(gguf.TokenType.UNUSED)
 def check_exportable(cfg) -> list[str]:
     """Return every architecture violation that would break the qwen2moe
     runtime contract, phrased as 'what to change'."""
-    bad = graph_plan_blockers(cfg)
-    family = getattr(cfg, "model_family", "moe_attention")
-    mixer = getattr(cfg, "mixer_type", "attention")
-    pattern = getattr(cfg, "mixer_pattern", "")
-    if family != "moe_attention":
-        bad.append(f"model_family={family!r} has no GGUF layout: only "
-                   "moe_attention is exportable")
-    if mixer != "attention":
-        bad.append(f"mixer_type={mixer!r} has no qwen2moe/GGUF tensor layout: "
-                   "Mamba/hybrid/parallel checkpoints are PyTorch-only")
-    if pattern:
-        bad.append(f"mixer_pattern={pattern!r} is checkpoint-only; clear it "
-                   "for attention-only export")
-    if not cfg.rms_norm:
-        bad.append("LayerNorm is not representable: train with rms_norm=True "
-                   "(--rms-norm 1)")
-    if not cfg.shared_expert_gate:
-        bad.append("missing shared-expert gate: train with "
-                   "shared_expert_gate=True (--shared-expert-gate 1)")
-    if cfg.attn_out_bias:
-        bad.append("attention out-proj bias has no qwen2moe tensor: train "
-                   "with attn_out_bias=False (--attn-out-bias 0)")
-    if cfg.expert_renorm:
-        bad.append("top-k weight renorm is not in llama.cpp qwen2moe: train "
-                   "with expert_renorm=False (--expert-renorm 0)")
-    if cfg.n_big_experts:
-        bad.append("mixed expert sizes are not representable: n_big_experts "
-                   "must be 0")
-    if cfg.n_shared_experts != 1:
-        bad.append(f"qwen2moe has exactly 1 shared expert, model has "
-                   f"{cfg.n_shared_experts}")
-    if cfg.head_dim * cfg.n_heads != cfg.d_model:
-        bad.append(f"head_dim*n_heads ({cfg.head_dim}*{cfg.n_heads}) must "
-                   f"equal d_model ({cfg.d_model})")
-    if cfg.rope_scale != 1.0:
-        bad.append(f"rope_scale={cfg.rope_scale:g} is not exported yet "
-                   f"(train at scale 1.0)")
-    if cfg.rope_attn_temp != 1.0:
-        bad.append(f"rope_attn_temp={cfg.rope_attn_temp:g} has no qwen2moe "
-                   f"equivalent (train at 1.0)")
-    return bad
+    return _check_exportable(cfg)
 
 
 def _np(t: torch.Tensor) -> np.ndarray:
@@ -269,10 +229,6 @@ def write_gguf(model, cfg, out_path: Path, quant: str = "q8_0",
                tok_name: str = "gpt2", eot_id: int | None = None,
                chat_template: str | None = None) -> dict:
     """Serialize `model` to `out_path`. Returns a stats dict for logging."""
-    blockers = graph_plan_blockers(cfg)
-    if blockers:
-        raise ValueError("not exportable to qwen2moe:\n  - "
-                         + "\n  - ".join(blockers))
     problems = check_exportable(cfg)
     if problems:
         raise ValueError("not exportable to qwen2moe:\n  - " + "\n  - ".join(problems))

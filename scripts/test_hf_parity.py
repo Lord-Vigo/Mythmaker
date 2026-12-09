@@ -142,6 +142,99 @@ def check_restricted_qwen_export(tmp: Path):
     print(f"PASS: HF qwen2-restricted round-trip max|dlogit|={diff:.6f}")
 
 
+def make_moe_cfg(**over) -> MoEConfig:
+    base = dict(
+        vocab_size=512, block_size=32, n_layer=2, d_model=32, n_heads=4,
+        head_dim=8, n_experts=4, top_k=2, expert_d_ff=16,
+        n_shared_experts=1, shared_d_ff=24,
+        model_family="moe_attention", position_type="rope",
+        rms_norm=True, shared_expert_gate=True, attn_out_bias=False,
+        expert_renorm=False)
+    base.update(over)
+    return MoEConfig(**base)
+
+
+def run_check_only(ckpt: Path):
+    cmd = [sys.executable, str(ROOT / "scripts" / "export_hf.py"),
+           "--ckpt", str(ckpt), "--check-only"]
+    return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+
+
+def check_moe_roundtrip(tmp: Path):
+    from transformers import Qwen2MoeForCausalLM
+
+    cfg = make_moe_cfg()
+    assert not check_target("hf_safetensors", cfg), \
+        check_target("hf_safetensors", cfg)
+    torch.manual_seed(13)
+    model = MoEGPT(cfg).eval()
+    idx = torch.randint(0, cfg.vocab_size, (2, 12))
+    with torch.no_grad():
+        ref = model(idx)[0]
+
+    ckpt = tmp / "hf-qwen2moe.pt"
+    torch.save({"config": vars(cfg), "model_state": model.state_dict(),
+                "step": 3}, ckpt)
+    data_dir = tmp / "moe-data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "meta.json").write_text(json.dumps(
+        {"tokenizer": "gpt2", "vocab_size": cfg.vocab_size,
+         "eot_token_id": cfg.vocab_size - 1}))
+    out = tmp / "hf-qwen2moe"
+    run_export(ckpt, out, data_dir, None)
+
+    for name in ("model.safetensors", "config.json", "generation_config.json"):
+        assert (out / name).exists(), name
+    hf = AutoModelForCausalLM.from_pretrained(
+        str(out), local_files_only=True).eval()
+    assert isinstance(hf, Qwen2MoeForCausalLM), type(hf)
+    with torch.no_grad():
+        got = hf(idx).logits
+    diff = (got - ref).abs().max().item()
+    assert diff < 1e-5, diff
+    print(f"PASS: HF qwen2moe round-trip max|dlogit|={diff:.6f}")
+
+
+def check_moe_blockers(tmp: Path):
+    good = make_moe_cfg()
+    assert not check_target("hf_safetensors", good), \
+        check_target("hf_safetensors", good)
+    cases = {
+        "renorm": make_moe_cfg(expert_renorm=True),
+        "shared": make_moe_cfg(n_shared_experts=2),
+        "big": make_moe_cfg(n_big_experts=1, big_d_ff=8),
+        "attn_bias": make_moe_cfg(attn_out_bias=True),
+        "rope_scale": make_moe_cfg(rope_scale=2.0),
+        "position": make_moe_cfg(position_type="learned"),
+        "mamba": make_moe_cfg(mixer_type="mamba"),
+    }
+    markers = {"renorm": "renorm", "shared": "shared expert",
+               "big": "mixed expert sizes", "attn_bias": "out-proj bias",
+               "rope_scale": "rope_scale", "position": "position_type",
+               "mamba": "mixer_type"}
+    for label, cfg in cases.items():
+        reasons = " | ".join(check_target("hf_safetensors", cfg))
+        assert markers[label] in reasons, (label, reasons)
+
+    ckpt_good = tmp / "moe-check-good.pt"
+    torch.save({"config": vars(good),
+                "model_state": MoEGPT(good).state_dict(), "step": 1},
+               ckpt_good)
+    r = run_check_only(ckpt_good)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "[ok" in r.stdout, r.stdout
+
+    bad = make_moe_cfg(expert_renorm=True)
+    ckpt_bad = tmp / "moe-check-bad.pt"
+    torch.save({"config": vars(bad),
+                "model_state": MoEGPT(bad).state_dict(), "step": 1},
+               ckpt_bad)
+    r = run_check_only(ckpt_bad)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert "renorm" in (r.stdout + r.stderr)
+    print("PASS: HF qwen2moe blockers and --check-only")
+
+
 def main():
     legacy = build_config("demo")
     assert check_target("hf_safetensors", legacy)
@@ -155,6 +248,8 @@ def main():
         check_roundtrip(tmp, "gpt2", False)
         check_roundtrip(tmp, "gpt2", True)
         check_restricted_qwen_export(tmp)
+        check_moe_roundtrip(tmp)
+        check_moe_blockers(tmp)
     print("ALL HF SAFETENSORS CHECKS PASSED")
 
 

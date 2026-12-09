@@ -16,6 +16,8 @@ from graph_plan import graph_plan_blockers  # noqa: E402
 from moe_gpt import dense_ff_width  # noqa: E402
 from tokenizer_utils import describe_tokenizer_json  # noqa: E402
 
+from .qwen2moe_compat import check_exportable as check_qwen2moe  # noqa: E402
+
 TOKENIZER_CLASSES = {"qwen2": "Qwen2TokenizerFast",
                      "qwen2-restricted": "Qwen2TokenizerFast",
                      "gpt2": "GPT2TokenizerFast"}
@@ -23,8 +25,10 @@ HF_REPOS = {"qwen2": "Qwen/Qwen2.5-0.5B", "gpt2": "gpt2"}
 
 
 def check_exportable(cfg) -> list[str]:
-    bad = graph_plan_blockers(cfg)
     family = getattr(cfg, "model_family", "moe_attention")
+    if family == "moe_attention":
+        return check_qwen2moe(cfg)
+    bad = graph_plan_blockers(cfg)
     target = getattr(cfg, "dense_target", "")
     mixer = getattr(cfg, "mixer_type", "attention")
     pattern = getattr(cfg, "mixer_pattern", "")
@@ -66,7 +70,8 @@ def check_exportable(cfg) -> list[str]:
 
 
 def hf_config(cfg, eot_id=None):
-    if target_name(cfg) == "gpt2":
+    name = target_name(cfg)
+    if name == "gpt2":
         from transformers import GPT2Config
         return GPT2Config(
             vocab_size=cfg.vocab_size, n_positions=cfg.block_size,
@@ -74,22 +79,111 @@ def hf_config(cfg, eot_id=None):
             n_inner=dense_ff_width(cfg), bos_token_id=eot_id,
             eos_token_id=eot_id, tie_word_embeddings=True,
             resid_pdrop=0.0, embd_pdrop=0.0, attn_pdrop=0.0)
-    from transformers import Qwen2Config
-    return Qwen2Config(
-        vocab_size=cfg.vocab_size, hidden_size=cfg.d_model,
-        num_hidden_layers=cfg.n_layer, num_attention_heads=cfg.n_heads,
-        num_key_value_heads=cfg.n_heads,
-        intermediate_size=dense_ff_width(cfg),
-        max_position_embeddings=cfg.block_size, rope_theta=cfg.rope_base,
-        rms_norm_eps=1e-6, bos_token_id=None, eos_token_id=eot_id,
-        tie_word_embeddings=True, use_cache=True)
+    if name == "qwen2":
+        from transformers import Qwen2Config
+        return Qwen2Config(
+            vocab_size=cfg.vocab_size, hidden_size=cfg.d_model,
+            num_hidden_layers=cfg.n_layer, num_attention_heads=cfg.n_heads,
+            num_key_value_heads=cfg.n_heads,
+            intermediate_size=dense_ff_width(cfg),
+            max_position_embeddings=cfg.block_size, rope_theta=cfg.rope_base,
+            rms_norm_eps=1e-6, bos_token_id=None, eos_token_id=eot_id,
+            tie_word_embeddings=True, use_cache=True)
+    if name == "qwen2moe":
+        from transformers import Qwen2MoeConfig
+        return Qwen2MoeConfig(
+            vocab_size=cfg.vocab_size, hidden_size=cfg.d_model,
+            intermediate_size=cfg.shared_d_ff,
+            num_hidden_layers=cfg.n_layer, num_attention_heads=cfg.n_heads,
+            num_key_value_heads=cfg.n_heads, hidden_act="silu",
+            max_position_embeddings=cfg.block_size, rope_theta=cfg.rope_base,
+            rms_norm_eps=1e-6, bos_token_id=None, eos_token_id=eot_id,
+            tie_word_embeddings=True, use_cache=True,
+            decoder_sparse_step=1, moe_intermediate_size=cfg.expert_d_ff,
+            shared_expert_intermediate_size=cfg.shared_d_ff,
+            num_experts_per_tok=cfg.top_k, num_experts=cfg.n_experts,
+            norm_topk_prob=False, output_router_logits=False,
+            router_aux_loss_coef=0.0, mlp_only_layers=[], qkv_bias=True)
+    raise ValueError(f"unsupported HF target: {name!r}")
 
 
 def target_name(cfg) -> str:
+    if getattr(cfg, "model_family", "") == "moe_attention":
+        return "qwen2moe"
     return cfg.dense_target
 
 
+def _moe_expert_layout() -> str:
+    """Which expert tensor names the installed Transformers expects."""
+    global _MOE_EXPERT_LAYOUT
+    if _MOE_EXPERT_LAYOUT is None:
+        from transformers import Qwen2MoeConfig, Qwen2MoeForCausalLM
+        probe = Qwen2MoeConfig(
+            vocab_size=8, hidden_size=8, intermediate_size=8,
+            num_hidden_layers=1, num_attention_heads=1,
+            num_key_value_heads=1, moe_intermediate_size=4,
+            shared_expert_intermediate_size=4, num_experts=2,
+            num_experts_per_tok=1, max_position_embeddings=4)
+        keys = Qwen2MoeForCausalLM(probe).state_dict().keys()
+        if any(k.endswith("mlp.experts.gate_up_proj") for k in keys):
+            _MOE_EXPERT_LAYOUT = "fused"
+        elif any(k.endswith("mlp.experts.0.gate_proj.weight") for k in keys):
+            _MOE_EXPERT_LAYOUT = "per_expert"
+        else:
+            raise RuntimeError("unrecognized Qwen2Moe expert tensor layout")
+    return _MOE_EXPERT_LAYOUT
+
+
+_MOE_EXPERT_LAYOUT: str | None = None
+
+
+def _qwen2moe_state_dict(model, cfg) -> dict[str, torch.Tensor]:
+    layout = _moe_expert_layout()
+    sd = {
+        "model.embed_tokens.weight": model.wte.weight,
+        "model.norm.weight": model.ln_f.weight,
+    }
+    for i, blk in enumerate(model.blocks):
+        p = f"model.layers.{i}."
+        sd[p + "input_layernorm.weight"] = blk.ln1.weight
+        sd[p + "post_attention_layernorm.weight"] = blk.ln2.weight
+        q, k, v = blk.attn.qkv.weight.chunk(3, dim=0)
+        qb, kb, vb = blk.attn.qkv.bias.chunk(3, dim=0)
+        sd[p + "self_attn.q_proj.weight"] = q
+        sd[p + "self_attn.q_proj.bias"] = qb
+        sd[p + "self_attn.k_proj.weight"] = k
+        sd[p + "self_attn.k_proj.bias"] = kb
+        sd[p + "self_attn.v_proj.weight"] = v
+        sd[p + "self_attn.v_proj.bias"] = vb
+        sd[p + "self_attn.o_proj.weight"] = blk.attn.proj.weight
+        moe = blk.moe
+        sd[p + "mlp.gate.weight"] = moe.gate.weight
+        if layout == "fused":
+            sd[p + "mlp.experts.gate_up_proj"] = torch.stack(
+                [e.w13.weight for e in moe.experts])
+            sd[p + "mlp.experts.down_proj"] = torch.stack(
+                [e.w2.weight for e in moe.experts])
+        else:
+            for j, expert in enumerate(moe.experts):
+                e = p + f"mlp.experts.{j}."
+                sd[e + "gate_proj.weight"] = \
+                    expert.w13.weight[:cfg.expert_d_ff]
+                sd[e + "up_proj.weight"] = \
+                    expert.w13.weight[cfg.expert_d_ff:]
+                sd[e + "down_proj.weight"] = expert.w2.weight
+        shared = moe.shared_experts[0]
+        sd[p + "mlp.shared_expert.gate_proj.weight"] = \
+            shared.w13.weight[:cfg.shared_d_ff]
+        sd[p + "mlp.shared_expert.up_proj.weight"] = \
+            shared.w13.weight[cfg.shared_d_ff:]
+        sd[p + "mlp.shared_expert.down_proj.weight"] = shared.w2.weight
+        sd[p + "mlp.shared_expert_gate.weight"] = moe.sh_gate.weight
+    return sd
+
+
 def hf_state_dict(model, cfg) -> dict[str, torch.Tensor]:
+    if target_name(cfg) == "qwen2moe":
+        return _qwen2moe_state_dict(model, cfg)
     if target_name(cfg) == "qwen2":
         sd = {
             "model.embed_tokens.weight": model.wte.weight,

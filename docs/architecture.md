@@ -89,7 +89,7 @@ before any file is written.
 | `gguf_qwen2_dense` | `.gguf` | Dense Qwen2-compatible GGUF. |
 | `gguf_gpt` | `.gguf` | Dense GPT-2-compatible GGUF. |
 | `gguf_gpt2moe` | `.gguf` | Experimental; needs a custom runtime. |
-| `hf_safetensors` | `models/hf/<name>/` | Dense Qwen2/GPT-2 only. |
+| `hf_safetensors` | `models/hf/<name>/` | Dense Qwen2/GPT-2 and qwen2moe-compatible MoE. |
 
 ## Versioned schemas
 

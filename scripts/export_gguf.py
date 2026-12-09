@@ -37,20 +37,16 @@ GGUF_TARGETS = ("gguf_qwen2moe", "gguf_qwen2_dense", "gguf_gpt",
                 "gguf_gpt2moe")
 
 
+from dataset_artifacts import export_data_defaults, read_dict as read_json_dict
+
+
 def _run_config(ckpt_path: Path) -> dict:
     """Best-effort run snapshot: models/checkpoints/<run>.pt -> runs/<run>/."""
-    run_json = RUNS_DIR / ckpt_path.stem / "config.json"
-    try:
-        return json.loads(run_json.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return read_json_dict(RUNS_DIR / ckpt_path.stem / "config.json") or {}
 
 
 def _meta(data_dir: Path) -> dict:
-    try:
-        return json.loads((data_dir / "meta.json").read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return export_data_defaults(data_dir)["meta"]
 
 
 def main():
