@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08
+
 ### Added
 
 - HF safetensors export now supports qwen2moe-compatible MoE checkpoints,
