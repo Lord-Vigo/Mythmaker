@@ -9,12 +9,13 @@ The bin dtype comes from each dataset's meta.json ("dtype": uint16 for
 gpt2-sized vocabs, uint32 for e.g. Qwen2's 151k).
 """
 
-import json
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
+
+from dataset_artifacts import meta_dtype, read_dict
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data" / "processed"
@@ -23,11 +24,7 @@ DTYPE = np.uint16  # legacy default (bins without a meta.json)
 
 def bin_dtype(data_dir: Path = DATA_DIR) -> np.dtype:
     """np dtype for the split bins: meta.json wins, legacy default uint16."""
-    try:
-        d = json.loads((Path(data_dir) / "meta.json").read_text()).get("dtype")
-    except (OSError, json.JSONDecodeError, AttributeError):
-        d = None
-    return np.dtype(d) if d in ("uint16", "uint32") else DTYPE
+    return meta_dtype(read_dict(Path(data_dir) / "meta.json"), default="uint16")
 
 
 class LMTokenDataset(Dataset):
@@ -58,7 +55,10 @@ class LMTokenDataset(Dataset):
 
 
 def load_meta(data_dir: Path = DATA_DIR) -> dict:
-    return json.loads((data_dir / "meta.json").read_text())
+    meta = read_dict(data_dir / "meta.json")
+    if meta is None:
+        raise FileNotFoundError(f"{data_dir / 'meta.json'} missing or unreadable")
+    return meta
 
 
 def create_dataloaders(batch_size: int = 32, block_size: int = 256,

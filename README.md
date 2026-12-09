@@ -168,7 +168,7 @@ All commands below assume the virtual environment is active and the current dire
 | `scripts/preprocess.py` | Build tokenized datasets | `.venv/bin/python scripts/preprocess.py --dry-run` |
 | `scripts/train.py` | Train models or print architecture summaries | `.venv/bin/python scripts/train.py --preset demo --steps 10 --save` |
 | `scripts/export_gguf.py` | Export to GGUF targets | `.venv/bin/python scripts/export_gguf.py --ckpt models/checkpoints/my-run.pt --check-only` |
-| `scripts/export_hf.py` | Export dense models to Transformers safetensors | `.venv/bin/python scripts/export_hf.py --ckpt models/checkpoints/my-run.pt --out models/hf/my-run` |
+| `scripts/export_hf.py` | Export dense models or qwen2moe-compatible MoE to Transformers safetensors | `.venv/bin/python scripts/export_hf.py --ckpt models/checkpoints/my-run.pt --out models/hf/my-run` |
 | `scripts/analyze_loss_landscape.py` | Build a loss-landscape artifact for an existing run | `.venv/bin/python scripts/analyze_loss_landscape.py --ckpt models/checkpoints/my-run.pt --run my-run` |
 | `scripts/show_samples.py` | Verify tokenizer round-trips and dataset/loader alignment | `.venv/bin/python scripts/show_samples.py` |
 | `scripts/verify_env.py` | Check Python, dependencies, CPU features, accelerators, and a matmul sanity test | `.venv/bin/python scripts/verify_env.py` |
@@ -195,13 +195,14 @@ A useful architecture-only check before allocating model memory:
 | `gguf_qwen2_dense` | `models/gguf/*.gguf` | Dense Qwen2-compatible GGUF. |
 | `gguf_gpt` | `models/gguf/*.gguf` | Dense GPT-2-compatible GGUF. |
 | `gguf_gpt2moe` | `models/gguf/*.gguf` | Experimental; requires explicit `--target` and a custom runtime. Stock llama.cpp, LM Studio, and Ollama will not load it. |
-| HF safetensors | `models/hf/<name>/` | Dense Qwen2/GPT-2 only; writes `model.safetensors`, `config.json`, `generation_config.json`, and tokenizer files. |
+| HF safetensors | `models/hf/<name>/` | Dense Qwen2/GPT-2 and qwen2moe-compatible MoE; writes `model.safetensors`, `config.json`, `generation_config.json`, and tokenizer files. MoE output loads as `Qwen2MoeForCausalLM`. |
 
 Export examples:
 
 ```bash
 .venv/bin/python scripts/export_gguf.py --ckpt models/checkpoints/my-run.pt
 .venv/bin/python scripts/export_gguf.py --ckpt models/checkpoints/my-run.pt --target gguf_gpt --quant f16
+.venv/bin/python scripts/export_hf.py --ckpt models/checkpoints/my-run.pt --check-only
 .venv/bin/python scripts/export_hf.py --ckpt models/checkpoints/my-run.pt --out models/hf/my-run
 ```
 
@@ -212,7 +213,7 @@ Export examples:
 - Big/little expert pools and prerouter heads are experimental and checkpoint-only.
 - GPT-2 MoE GGUF export is experimental and needs a custom runtime.
 - Graph-defined models, scaled/temperature-adjusted RoPE/YaRN, and heterogeneous expert sizes are not exportable to the standard targets.
-- HF safetensors export supports dense models only; there is no MoE HF exporter.
+- HF safetensors export supports dense models and qwen2moe-compatible MoE. Other MoE variants (graph plans, research mixers, big/little expert pools, scaled RoPE/YaRN, GPT-2 MoE) remain checkpoint-only.
 - SSD-native presets can be slow. Presets tuned around 15 GiB RAM may need batch size 1.
 - CUDA is optional and not exercised by the CPU-only test suite; validate a real GPU install with the manual smoke checklist below before long runs.
 - The dashboard has no export button and no authentication.

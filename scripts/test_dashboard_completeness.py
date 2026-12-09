@@ -65,7 +65,8 @@ def main():
     assert page.count('device: el("f_device").value,') == 2
     assert "GiB VRAM" in page
     dashboard_source = Path(dashboard.__file__).read_text()
-    assert 'cmd += ["--device", device_mode]' in dashboard_source
+    assert 'build_run_argv(' in dashboard_source
+    assert 'run_protocol.write_control' in dashboard_source
     assert "avail = self._vram_gib()" in dashboard_source
     assert 'let bpDirty = false;' in page
     assert 'el("bp_json").addEventListener("input", () => { bpDirty = true; });' in page
@@ -170,10 +171,11 @@ def main():
     assert "def _reload_history(self) -> None:" in source
     assert "tail.history_sig" in source
     assert "def _dataset_scan_key(self):" in source
-    assert "vocab size {vocab_size} does not match dataset" in source
-    assert "checkpoint vocab {ckpt_vocab} does not match" in source
-    assert "qwen2-restricted vocab must be >= 50257" in source
-    assert "checkpoint tokenizer {ckpt_tok!r} does not " in source
+    assert "dataset_artifacts.validate_training_request" in source
+    da_source = (Path(dashboard.__file__).resolve().parent / "dataset_artifacts.py").read_text()
+    assert "does not match dataset" in da_source
+    assert "checkpoint vocab {ckpt_vocab} does not match" in da_source
+    assert "checkpoint tokenizer {ckpt_tok!r} does not " in da_source
     assert "def parse_domain_budget(spec: str) -> dict[str, float]:" in source
     assert "from preprocess import parse_domain_budget" not in source
     assert "threading.Thread(target=self._compute_summaries" not in source
@@ -199,7 +201,8 @@ def main():
     assert "never computed inside a request" in source
     assert "if ok and body is not None:" in source
     assert "from presets import PRESETS" in source
-    assert source.count('json.loads((d / "tokenizer.json").read_text())') == 1
+    assert "import dataset_artifacts" in source
+    assert "dataset_artifacts.inspect_dataset" in source
     train_src = Path(dashboard.__file__).with_name("train.py").read_text()
     assert "METRICS_SCHEMA = 3" in train_src
     assert "round(float(vals[0]), 9)" in train_src

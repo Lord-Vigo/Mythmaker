@@ -71,11 +71,13 @@ _progress_lock = threading.Lock()
 _progress_state = {"last": 0.0, "phase": ""}
 
 
+from dataset_artifacts import (BUILD_VERSION as ARTIFACT_BUILD_VERSION,
+                                atomic_write_json as artifact_write_json,
+                                read_dict as artifact_read_dict)
+
+
 def _atomic_write_json(path: Path, data: dict):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    os.replace(tmp, path)
+    artifact_write_json(path, data)
 
 
 def emit_progress(phase, force=False, **fields):
@@ -217,7 +219,7 @@ MAX_INFLIGHT = 32          # batches submitted to the thread pool at once
 STREAM_FLUSH_TOKENS = 8_388_608  # flush .bin buffer at 8M tokens (16 MB)
 CHECKPOINT_FLUSH_TOKENS = 1_048_576
 CHECKPOINT_INTERVAL_S = 30.0
-BUILD_VERSION = 1
+BUILD_VERSION = ARTIFACT_BUILD_VERSION
 OVERSAMPLE = 1.35      # sampling oversample absorbed by dedup + budget cutoff
 
 # Default share of --target-tokens given to each domain. Domains not listed
@@ -1643,10 +1645,7 @@ def _build_fingerprint(domains, tok_info, args):
 
 
 def _read_build_state():
-    try:
-        return json.loads((OUT_DIR / "build.json").read_text())
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
-        return None
+    return artifact_read_dict(OUT_DIR / "build.json")
 
 
 def _write_build_state(data):

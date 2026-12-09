@@ -61,7 +61,14 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(SCRIPTS_DIR.parent / "models"))
 
 from data_loader import DATA_DIR, get_batch
+from dataset_artifacts import (check_bin_ids as check_dataset_bin_ids,
+                               meta_state as read_dataset_meta,
+                               read_dict as read_json_dict,
+                               validate_dataset_for_training,
+                               validate_resume_compatibility)
 from graph_plan import apply_graph_plan
+from run_launch import normalize_graph_plan, resolve_run_device
+from run_protocol import atomic_write_json, clear_control, read_control, write_status
 from moe_gpt import (DENSE_TARGETS, MAMBA_COMBINES, MAMBA_NORMS, MIXER_TYPES,
                      MODEL_FAMILIES, POSITION_TYPES, AdamBF16States,
                      AdamInt8States, MoEConfig, MoEGPT, configure_optimizer,
@@ -126,26 +133,6 @@ def sample_indices(numel: int, limit: int) -> torch.Tensor:
     ix = torch.linspace(0, numel - 1, limit, dtype=torch.float64)
     return ix.long().clamp_(0, numel - 1)
 
-
-def check_bin_ids(path: Path, vocab_size: int) -> None:
-    dtype = np.uint16 if vocab_size <= 65_535 else np.uint32
-    width = np.dtype(dtype).itemsize
-    size = path.stat().st_size
-    sample = min(size, 1 << 20)
-    sample -= sample % width
-    if not sample:
-        return
-    chunks = []
-    with path.open("rb") as f:
-        head = np.frombuffer(f.read(sample), dtype=dtype)
-        chunks.append(head)
-        if size > sample:
-            f.seek(size - sample)
-            chunks.append(np.frombuffer(f.read(sample), dtype=dtype))
-    for ids in chunks:
-        if ids.size and int(ids.max()) >= vocab_size:
-            raise ValueError(f"{path.name} has token id {int(ids.max())} >= "
-                             f"vocab {vocab_size}; reprocess the dataset")
 
 
 def record_fatal(status_path: Path | None, exc: BaseException) -> None:
@@ -498,39 +485,18 @@ def main():
         cfg = build_config(args.preset, args.block_size, overrides=arch or None)
     except ValueError as e:
         p.error(str(e))
-    if meta_vs and cfg.vocab_size != meta_vs:
-        p.error(f"model vocab {cfg.vocab_size} does not match dataset "
-                f"meta vocab {meta_vs}")
-    if dataset_tokenizer == "qwen2-restricted":
-        if not meta.get("restricted_vocab"):
-            p.error(f"dataset {data_dir} is not marked restricted-vocab")
+    if not args.summary_only:
         try:
-            with (data_dir / "tokenizer.restriction.json").open() as f:
-                restriction = json.load(f)
-        except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-            p.error(f"unreadable tokenizer.restriction.json: {e}")
-        if int(restriction.get("effective_vocab_size", -1)) != cfg.vocab_size:
-            p.error("restricted tokenizer vocab does not match model vocab")
-        want_hash = restriction.get("tokenizer_sha256")
-        meta_hash = meta.get("tokenizer_sha256")
-        if want_hash and meta_hash and want_hash != meta_hash:
-            p.error("restricted tokenizer hash does not match dataset meta")
-    if cfg.vocab_size > 0 and not args.summary_only:
-        for split in ("train.bin", "val.bin"):
-            try:
-                check_bin_ids(data_dir / split, cfg.vocab_size)
-            except (OSError, ValueError) as e:
-                p.error(str(e))
+            validate_dataset_for_training(data_dir, cfg.vocab_size)
+        except ValueError as e:
+            p.error(str(e))
+    elif meta_vs and cfg.vocab_size != int(meta_vs):
+        p.error(f"model vocab {cfg.vocab_size} does not match dataset meta vocab {meta_vs}")
     if args.graph_plan is not None:
         try:
-            graph_plan = json.loads(args.graph_plan)
-        except (TypeError, ValueError) as e:
-            p.error(f"--graph-plan must be valid JSON: {e}")
-        if graph_plan is None:
-            p.error("--graph-plan must be an object; omit the flag for no plan")
-        try:
+            graph_plan = normalize_graph_plan(args.graph_plan, n_layer=cfg.n_layer)
             apply_graph_plan(cfg, graph_plan)
-        except ValueError as e:
+        except (TypeError, ValueError) as e:
             p.error(f"--graph-plan invalid: {e}")
     z_coef = args.z_loss_coef if args.z_loss_coef is not None else cfg.z_loss_coef
     aux_coef = (args.aux_loss_coef if args.aux_loss_coef is not None
@@ -580,15 +546,11 @@ def main():
                     f"restricted dataset EOT {meta_eot}")
         run_json = (SCRIPTS_DIR.parent / "runs" / Path(args.resume).stem
                     / "config.json")
-        if run_json.exists():
-            try:
-                run_cfg = json.loads(run_json.read_text())
-            except (OSError, json.JSONDecodeError, TypeError, ValueError):
-                run_cfg = {}
-            run_tok = run_cfg.get("tokenizer")
-            if run_tok and meta.get("tokenizer") and run_tok != meta["tokenizer"]:
-                p.error(f"checkpoint tokenizer {run_tok!r} does not match "
-                        f"dataset tokenizer {meta['tokenizer']!r}")
+        run_cfg = read_json_dict(run_json)
+        try:
+            validate_resume_compatibility(run_cfg, meta)
+        except ValueError as e:
+            p.error(str(e))
         z_coef = args.z_loss_coef if args.z_loss_coef is not None else base.z_loss_coef
         aux_coef = (args.aux_loss_coef if args.aux_loss_coef is not None
                     else base.aux_loss_coef)
@@ -782,20 +744,18 @@ def main():
     status_path = _STATUS_PATH
 
     def set_status(status: str, step: int) -> None:
-        _atomic_write(status_path, {"status": status, "step": step,
-                                    "pid": os.getpid(), "device": device,
-                                    "device_name": device_label,
-                                    "t": time.time()})
+        write_status(run_dir, {"status": status, "step": step,
+                               "pid": os.getpid(), "device": device,
+                               "device_name": device_label,
+                               "t": time.time()})
 
-    def read_control() -> str | None:
-        try:
-            return json.loads(control_path.read_text()).get("cmd")
-        except (FileNotFoundError, json.JSONDecodeError):
-            return None
+    def read_cmd() -> str | None:
+        cmd = read_control(run_dir).get("command")
+        return str(cmd) if cmd else None
 
-    def clear_control(handled: str) -> None:
-        _atomic_write(control_path, {"cmd": None, "handled": handled,
-                                     "handled_at": time.time()})
+    def clear_cmd(handled: str) -> None:
+        atomic_write_json(control_path, {"cmd": None, "handled": handled,
+                                         "handled_at": time.time()})
 
     def save_checkpoint(model, optimizer, step: int) -> Path:
         CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
@@ -814,32 +774,33 @@ def main():
     def poll_control(step: int) -> bool:
         """Process dashboard commands. Returns True if training should stop."""
         stop_requested = False
-        while (cmd := read_control()) is not None:
+        while (cmd := read_cmd()) is not None:
             if cmd == "pause":
-                clear_control(cmd)
+                clear_cmd(cmd)
                 set_status("paused", step)
                 print(f"[ctrl] paused at step {step} (waiting for resume/stop)")
                 while True:
                     time.sleep(2)
                     set_status("paused", step)  # fresh heartbeat while waiting
-                    nxt = read_control()
+                    nxt = read_cmd()
                     if nxt in ("resume", "stop"):
                         break
-                clear_control(nxt)
+                if nxt:
+                    clear_cmd(nxt)
                 if nxt == "resume":
                     set_status("running", step)
                     print("[ctrl] resumed")
                 else:
                     stop_requested = True
             elif cmd == "stop":
-                clear_control(cmd)
+                clear_cmd(cmd)
                 stop_requested = True
             elif cmd == "save":
-                clear_control(cmd)
+                clear_cmd(cmd)
                 out = save_checkpoint(model, optimizer, step)
                 print(f"[ctrl] checkpoint saved -> {out}")
             else:  # unknown/None command: clear it
-                clear_control(cmd)
+                clear_cmd(cmd)
             if stop_requested:
                 break
         return stop_requested

@@ -49,7 +49,7 @@ def main():
     assert caps["checkpoint_pt"]
     assert caps["gguf_qwen2moe"], caps["reasons"]
     assert not caps["gguf_gpt2moe"], caps["reasons"]
-    assert not caps["hf_safetensors"]
+    assert caps["hf_safetensors"], caps["reasons"]
 
     mamba = blueprint.new_blueprint("mamba-test", "mamba-demo")
     mamba_result = blueprint.compile_blueprint(mamba)
@@ -62,6 +62,9 @@ def main():
     assert not mamba_caps["gguf_gpt2moe"]
     assert any("mixer_type" in r
                for r in mamba_caps["reasons"]["gguf_gpt2moe"])
+    assert not mamba_caps["hf_safetensors"]
+    assert any("mixer_type" in r
+               for r in mamba_caps["reasons"]["hf_safetensors"])
 
     form = {
         "name": "form-test",

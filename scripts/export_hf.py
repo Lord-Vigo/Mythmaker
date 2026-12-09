@@ -19,24 +19,20 @@ DEFAULT_DATA = PROJECT_ROOT / "data" / "processed"
 TARGET = "hf_safetensors"
 
 
+from dataset_artifacts import export_data_defaults, read_dict as read_json_dict
+
+
 def _run_config(ckpt_path: Path) -> dict:
-    run_json = RUNS_DIR / ckpt_path.stem / "config.json"
-    try:
-        return json.loads(run_json.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return read_json_dict(RUNS_DIR / ckpt_path.stem / "config.json") or {}
 
 
 def _meta(data_dir: Path) -> dict:
-    try:
-        return json.loads((data_dir / "meta.json").read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
+    return export_data_defaults(data_dir)["meta"]
 
 
 def main():
     p = argparse.ArgumentParser(
-        description="Export a dense checkpoint to an HF safetensors directory.")
+        description="Export a checkpoint to an HF safetensors directory.")
     p.add_argument("--ckpt", required=True,
                    help="checkpoint path (models/checkpoints/<run>.pt)")
     p.add_argument("--out", help="output directory "
@@ -75,8 +71,12 @@ def main():
         print(f"[fail] {target_label(TARGET)} export is blocked - see "
               "docs/model-builder-blueprint-plan.md")
         return 1
-    print(f"[ok  ] dense {cfg.dense_target}-compatible architecture "
-          f"({cfg.n_layer}L, d_ff={cfg.dense_d_ff or cfg.shared_d_ff})")
+    if cfg.model_family == "moe_attention":
+        print(f"[ok  ] qwen2moe-compatible MoE architecture "
+              f"({cfg.n_layer}L, {cfg.n_experts} experts, top-{cfg.top_k})")
+    else:
+        print(f"[ok  ] dense {cfg.dense_target}-compatible architecture "
+              f"({cfg.n_layer}L, d_ff={cfg.dense_d_ff or cfg.shared_d_ff})")
     if args.check_only:
         return 0
 
