@@ -13,6 +13,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - HF safetensors export now supports qwen2moe-compatible MoE checkpoints,
   loading as `Qwen2MoeForCausalLM`. The GGUF and HF exporters share one
   qwen2moe compatibility contract.
+- Tests covering the shared launch plan, run status/control protocol, and
+  dataset artifact contract.
+
+### Changed
+
+- Refactored run startup into a shared launch plan (`scripts/run_launch.py`)
+  and a shared status/control protocol (`scripts/run_protocol.py`); the
+  dashboard and `train.py` now validate, launch, and monitor runs through the
+  same code instead of duplicating command-building and lifecycle logic.
+- Extracted the dataset artifact contract (build/meta/tokenizer state, artifact
+  checks, and compatibility) into `scripts/dataset_artifacts.py`, shared by
+  preprocessing, the dashboard, training, and export.
+- Consolidated the qwen2moe compatibility rules used by the GGUF and HF
+  exporters into one shared contract.
 
 ### Fixed
 
