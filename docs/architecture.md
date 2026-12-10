@@ -111,9 +111,10 @@ invalidates cached compile results by design.
 
 - **Graph caps** (`scripts/graph_plan.py`): `n_layer <= 256`, `<= 4096`
   nodes, `<= 16384` edges, block-stack fan-in `<= 256`.
-- **UI caps**: the canvas renders up to 512 nodes / 2048 edges; above that the
-  JSON editor remains authoritative. See
-  [ADR-0003](adr/0003-graph-json-authoritative.md).
+- **Authoring surface**: the canvas is the primary authoring surface and JSON is
+  an advanced view of the same document (ADR-0006); until that migration lands,
+  JSON remains authoritative in the current editor. The canvas currently renders
+  up to 512 nodes / 2048 edges — a rendering concern, not a model limit.
 - **Determinism**: for a given input and compiler version, compilation is
   deterministic; the fingerprint reflects that.
 - **Checkpoint portability**: tensors are read on CPU and moved to the
