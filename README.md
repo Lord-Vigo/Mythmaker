@@ -227,6 +227,12 @@ Run everything through pytest:
 .venv/bin/python -m pytest
 ```
 
+Single-command Blueprint migration parity/compat harness (G0 baseline, #62):
+
+```bash
+.venv/bin/python -m pytest -q tests/test_blueprint_parity_harness.py
+```
+
 `tests/test_scripts.py` wraps the standalone checks in `scripts/test_*.py` and
 drives the JavaScript chart harness from `scripts/dashboard.py` plus a committed
 metrics fixture. To run a single script directly:
