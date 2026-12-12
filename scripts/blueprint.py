@@ -328,19 +328,21 @@ def normalize_blueprint(data) -> dict:
     viewport = data.get("viewport", {})
     if not isinstance(viewport, dict):
         raise ValueError("viewport must be an object")
-    return {
+    result = dict(data)
+    result.update({
         "blueprint_version": BLUEPRINT_VERSION,
         "ir_version": ir_version,
         "id": str(data.get("id") or f"bp-{_digest(data)[:12]}"),
         "name": name,
         "base_preset": preset,
         "nodes": nodes,
-        "edges": edges,
-        "viewport": viewport,
-        "metadata": metadata,
-        "train_settings": train_settings,
+        "edges": [dict(edge) for edge in edges],
+        "viewport": dict(viewport),
+        "metadata": dict(metadata),
+        "train_settings": dict(train_settings),
         "compiled": data.get("compiled") if isinstance(data.get("compiled"), dict) else {},
-    }
+    })
+    return result
 
 
 def _node_overrides(blueprint: dict) -> dict:
@@ -728,10 +730,34 @@ def compile_blueprint(data) -> dict:
     }
 
 
+def blueprint_from_preset(name: str, base_preset: str,
+                          overrides: dict | None = None,
+                          train_settings: dict | None = None) -> dict:
+    """Synthesize a canonical Blueprint from a Preset plus overrides.
+
+    Preset files are read-only; the returned document carries ``base_preset``,
+    a single ``Core`` config node with the overrides, and
+    ``train_settings.block_size``. It is deterministic apart from its generated
+    id and creation timestamps.
+    """
+    blueprint = new_blueprint(name, base_preset)
+    arch = validate_arch(dict(overrides or {}))
+    for node in blueprint["nodes"]:
+        if node["type"] == "Core":
+            node["config"] = arch
+            break
+    settings = {}
+    raw_settings = dict(train_settings or {})
+    if raw_settings.get("block_size") not in (None, ""):
+        settings["block_size"] = int(raw_settings["block_size"])
+    blueprint["train_settings"] = settings
+    result = compile_blueprint(blueprint)
+    blueprint["compiled"] = result["compiled"]
+    return blueprint
+
+
 def blueprint_from_form(form: dict) -> dict:
     preset = str(form.get("preset") or "spec32")
-    blueprint = new_blueprint(str(form.get("name") or f"{preset}-blueprint"),
-                              preset)
     core = {}
     for key in ARCH_INPUT_KEYS:
         value = form.get(key)
@@ -745,14 +771,11 @@ def blueprint_from_form(form: dict) -> dict:
             core[key] = str(value)
         else:
             core[key] = int(value)
-    blueprint["nodes"][1]["config"] = core
     training = {}
     if form.get("block_size") not in (None, ""):
         training["block_size"] = int(form["block_size"])
-    blueprint["train_settings"] = training
-    result = compile_blueprint(blueprint)
-    blueprint["compiled"] = result["compiled"]
-    return blueprint
+    return blueprint_from_preset(
+        str(form.get("name") or f"{preset}-blueprint"), preset, core, training)
 
 
 def save_blueprint(blueprint: dict, root: Path | str | None = None) -> Path:
