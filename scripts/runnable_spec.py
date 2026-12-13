@@ -142,7 +142,7 @@ def build_runnable_spec(*, config=None, summary=None, module_plan=None,
                         blockers=None, fingerprint=None, errors=None,
                         warnings=None, versions=None, blueprint_version=None,
                         ir_version=None, compiler_version=None,
-                        graph_plan_version=None) -> dict:
+                        graph_plan_version=None, typed_ir=None) -> dict:
     """Build the canonical Runnable Spec from already-resolved pieces."""
     errors = list(errors or [])
     warnings = list(warnings or [])
@@ -185,6 +185,7 @@ def build_runnable_spec(*, config=None, summary=None, module_plan=None,
         "fingerprint": fingerprint,
         "errors": errors,
         "warnings": warnings,
+        "typed_ir": typed_ir,
     }
 
 
@@ -227,6 +228,7 @@ def normalize_runnable_spec(data, *, summary=None, module_plan=None,
             errors=errors if errors is not None else data.get("errors"),
             warnings=warnings if warnings is not None else data.get("warnings"),
             versions=data.get("versions"),
+            typed_ir=data.get("typed_ir"),
         )
     return runnable_spec_from_config(data, summary=summary, errors=errors,
                                      warnings=warnings,
