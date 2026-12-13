@@ -29,7 +29,8 @@ from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS,
                      resolve_mixer_plan, summarize_config, validate_arch)
 from runnable_spec import (blockers_for_config, build_runnable_spec,
                            compiled_cache_from_spec, module_plan_from_config)
-from typed_ir import lower_typed_ir
+from typed_ir import (FORWARD_NODE_TYPES, FORWARD_REGISTRY,
+                      lower_component_plan, lower_typed_ir)
 
 BLUEPRINT_VERSION = 1
 LEGACY_IR_VERSION = 0
@@ -143,6 +144,29 @@ OP_REGISTRY = {
         "Routed MoE", "Shared Expert", "Big Experts",
         "Norm/RoPE/Export Semantics", "SSD Locality")},
 }
+
+
+def _forward_value_type(port) -> str:
+    if port.role == "aux" or port.type.rank == 0:
+        return "aux_scalar"
+    return "activation"
+
+
+def _forward_node_spec(spec) -> NodeSpec:
+    return NodeSpec(
+        spec.op,
+        inputs=tuple(PortSpec(p.name, "in", _forward_value_type(p),
+                              repeatable=p.repeatable)
+                     for p in spec.inputs),
+        outputs=tuple(PortSpec(p.name, "out", _forward_value_type(p),
+                               repeatable=p.repeatable)
+                      for p in spec.outputs),
+        config_types=dict(spec.config_types),
+    )
+
+
+OP_REGISTRY.update(
+    {op: _forward_node_spec(spec) for op, spec in FORWARD_REGISTRY.items()})
 OP_ALIASES = {
     "preset": "Preset/Base",
     "export": "Export Target",
@@ -165,11 +189,26 @@ OP_ALIASES = {
     "block": "Transformer Block",
     "transformer_block": "Transformer Block",
     "block_stack": "Block Stack",
+    "boundary_input": "Boundary Input",
+    "boundary_output": "Boundary Output",
+    "embedding": "Embedding",
+    "norm": "Norm",
+    "attention_core": "Attention Core",
+    "ssm_mixer": "SSM Mixer",
+    "parallel_core": "Parallel Mixer Core",
+    "routed_moe_ffn": "Routed MoE FFN",
+    "residual_add": "Residual Add",
+    "gate": "Gate",
+    "lm_head": "LM Head",
+    "transformer_block_template": "Transformer Block Template",
+    "block_repeat": "Block Repeat",
+    **{f"op_{op[3:].lower().replace(' ', '_')}": op
+       for op in FORWARD_REGISTRY if op.startswith("Op ")},
 }
 CONFIG_NODE_TYPES = {op for op, spec in OP_REGISTRY.items()
                      if spec.lowers_to_arch}
 GRAPH_NODE_TYPES = {"Attention Mixer", "Mamba Mixer", "Parallel Mixer",
-                    "Transformer Block", "Block Stack"}
+                    "Transformer Block", "Block Stack"} | FORWARD_NODE_TYPES
 ALL_NODE_TYPES = set(OP_REGISTRY)
 
 
@@ -686,6 +725,7 @@ def compile_blueprint(data) -> dict:
             errors.append(str(exc))
 
     typed_ir = None
+    component_plan = None
     if not errors and cfg is not None and graph.ir_version >= IR_VERSION:
         typed_ir, typed_errors = lower_typed_ir(
             blueprint, graph, cfg, module_plan=graph_plan)
@@ -693,6 +733,14 @@ def compile_blueprint(data) -> dict:
             errors.extend(typed_errors)
             graph_plan = None
             typed_ir = None
+        else:
+            component_plan, component_errors = lower_component_plan(
+                graph, typed_ir, cfg)
+            if component_errors:
+                errors.extend(component_errors)
+                graph_plan = None
+                typed_ir = None
+                component_plan = None
 
     summary = None
     if cfg is not None:
@@ -736,6 +784,7 @@ def compile_blueprint(data) -> dict:
         errors=errors,
         warnings=warnings,
         typed_ir=typed_ir,
+        component_plan=component_plan,
         blueprint_version=BLUEPRINT_VERSION,
         ir_version=graph.ir_version,
         compiler_version=COMPILER_VERSION,
