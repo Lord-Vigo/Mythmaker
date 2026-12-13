@@ -167,6 +167,9 @@ class TypedPort:
     direction: str
     type: PortType
     repeatable: bool = False
+    optional: bool = False
+    role: str = ""
+    min_fan_in: int = 0
 
 
 @dataclass(frozen=True)
@@ -176,6 +179,9 @@ class TypedNodeSpec:
     outputs: tuple = ()
     config_types: dict[str, str] = field(default_factory=dict)
     ir_op: str = ""
+    kind: str = "component"
+    template: bool = False
+    repeat: bool = False
 
     def validate_config(self, node_id: str, config: dict,
                         strict: bool = True) -> list[str]:
@@ -313,6 +319,206 @@ TYPED_REGISTRY = {
 }
 
 
+# --- v1 forward (phase a) catalog -------------------------------------------
+#
+# A closed, additive registry for the graph-defined forward model surface.
+# Component nodes carry named typed activation ports (parameters/state/config
+# are node config, never edges); operator nodes are the Advanced View / IR
+# leaves. Boundary ports carry a semantic role so the editor and plan can tell
+# tokens/mask/position/predictions/aux apart without inspecting names.
+
+FORWARD_CATALOG_VERSION = 1
+
+_TOKENS = PortType("i32", 2, ("B", "T"))
+_MASK = PortType("bool", 2, ("B", "T"))
+_AUX = PortType("f32", 0, ())
+_LOGITS = PortType("f32", 3, ("B", "T", "V"))
+_TOPK_IDS = PortType("i32", 3, ("B", "T", "K"))
+
+
+def _forward_port(name, direction, port_type, *, role="", optional=False,
+                  repeatable=False, min_fan_in=0) -> TypedPort:
+    return TypedPort(name, direction, port_type, repeatable=repeatable,
+                     optional=optional, role=role, min_fan_in=min_fan_in)
+
+
+def _hidden_in(name, **kwargs) -> TypedPort:
+    return _forward_port(name, "in", _HIDDEN, **kwargs)
+
+
+def _hidden_out(name, **kwargs) -> TypedPort:
+    return _forward_port(name, "out", _HIDDEN, **kwargs)
+
+
+def _operator(op, inputs, outputs, config_types=None) -> TypedNodeSpec:
+    return TypedNodeSpec(op, inputs=tuple(inputs), outputs=tuple(outputs),
+                         config_types=dict(config_types or {}),
+                         ir_op="op_" + op[3:].lower().replace(" ", "_"),
+                         kind="operator")
+
+
+FORWARD_COMPONENTS = {
+    "Boundary Input": TypedNodeSpec(
+        "Boundary Input", outputs=(
+            _forward_port("tokens", "out", _TOKENS, role="tokens"),
+            _forward_port("mask", "out", _MASK, role="mask", optional=True),
+            _forward_port("position", "out", _TOKENS, role="position",
+                          optional=True)),
+        ir_op="boundary_input", kind="boundary"),
+    "Boundary Output": TypedNodeSpec(
+        "Boundary Output", inputs=(
+            _forward_port("logits", "in", _LOGITS, role="predictions"),
+            _forward_port("aux", "in", _AUX, role="aux", optional=True)),
+        outputs=(
+            _forward_port("predictions", "out", _LOGITS, role="predictions"),),
+        ir_op="boundary_output", kind="boundary"),
+    "Embedding": TypedNodeSpec(
+        "Embedding", inputs=(
+            _forward_port("tokens", "in", _TOKENS, role="tokens"),
+            _forward_port("position", "in", _TOKENS, role="position",
+                          optional=True)),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"vocab_size": "int", "d_model": "int"},
+        ir_op="embedding"),
+    "Norm": TypedNodeSpec(
+        "Norm", inputs=(_hidden_in("hidden", role="hidden"),),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"norm": "str"}, ir_op="norm"),
+    "Attention Core": TypedNodeSpec(
+        "Attention Core", inputs=(
+            _hidden_in("hidden", role="hidden"),
+            _forward_port("mask", "in", _MASK, role="mask", optional=True)),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"n_heads": "int", "head_dim": "int", "causal": "bool",
+                      "rope": "bool"},
+        ir_op="attention"),
+    "SSM Mixer": TypedNodeSpec(
+        "SSM Mixer", inputs=(_hidden_in("hidden", role="hidden"),),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"d_state": "int", "d_conv": "int", "expand": "int"},
+        ir_op="ssm_mixer"),
+    "Parallel Mixer Core": TypedNodeSpec(
+        "Parallel Mixer Core", inputs=(
+            _hidden_in("attention", role="hidden"),
+            _hidden_in("mamba", role="hidden")),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"combine": "str"}, ir_op="parallel_core"),
+    "Dense FeedForward": TypedNodeSpec(
+        "Dense FeedForward", inputs=(_hidden_in("hidden", role="hidden"),),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"d_ff": "int", "activation": "str"},
+        ir_op="dense_ffn"),
+    "Routed MoE FFN": TypedNodeSpec(
+        "Routed MoE FFN", inputs=(_hidden_in("hidden", role="hidden"),),
+        outputs=(_hidden_out("hidden", role="hidden"),
+                 _forward_port("aux", "out", _AUX, role="aux", optional=True)),
+        config_types={"n_experts": "int", "top_k": "int", "d_ff": "int",
+                      "renorm": "bool"},
+        ir_op="routed_moe"),
+    "Residual Add": TypedNodeSpec(
+        "Residual Add", inputs=(
+            _forward_port("activations", "in", _HIDDEN, role="activation",
+                          repeatable=True, min_fan_in=2),),
+        outputs=(_hidden_out("hidden", role="hidden"),),
+        config_types={"scale": "float"}, ir_op="residual_add"),
+    "Gate": TypedNodeSpec(
+        "Gate", inputs=(_hidden_in("hidden", role="hidden"),
+                        _hidden_in("gate", role="gate")),
+        outputs=(_hidden_out("hidden", role="hidden"),), ir_op="gate"),
+    "LM Head": TypedNodeSpec(
+        "LM Head", inputs=(_hidden_in("hidden", role="hidden"),),
+        outputs=(_forward_port("logits", "out", _LOGITS, role="logits"),),
+        config_types={"tie_weights": "bool"}, ir_op="lm_head"),
+    "Transformer Block Template": TypedNodeSpec(
+        "Transformer Block Template",
+        inputs=(_hidden_in("hidden", role="hidden"),
+                _forward_port("mask", "in", _MASK, role="mask",
+                              optional=True)),
+        outputs=(_hidden_out("hidden", role="hidden"),
+                 _forward_port("aux", "out", _AUX, role="aux", optional=True)),
+        config_types={"index": "int", "norm": "str"},
+        ir_op="transformer_block_template", kind="template", template=True),
+    "Block Repeat": TypedNodeSpec(
+        "Block Repeat", inputs=(_hidden_in("body", role="hidden"),),
+        outputs=(_hidden_out("hidden", role="hidden"),
+                 _forward_port("aux", "out", _AUX, role="aux", optional=True)),
+        config_types={"count": "int"}, ir_op="block_repeat", kind="repeat",
+        repeat=True),
+}
+
+FORWARD_OPERATORS = {
+    "Op Linear": _operator(
+        "Op Linear", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")],
+        {"in_features": "int", "out_features": "int", "bias": "bool"}),
+    "Op MatMul": _operator(
+        "Op MatMul", [_hidden_in("a", role="activation"),
+                      _hidden_in("b", role="activation")],
+        [_hidden_out("y", role="activation")]),
+    "Op Add": _operator(
+        "Op Add", [_forward_port("x", "in", _HIDDEN, role="activation",
+                                 repeatable=True, min_fan_in=2)],
+        [_hidden_out("y", role="activation")]),
+    "Op Mul": _operator(
+        "Op Mul", [_hidden_in("a", role="activation"),
+                   _hidden_in("b", role="activation")],
+        [_hidden_out("y", role="activation")]),
+    "Op Gate": _operator(
+        "Op Gate", [_hidden_in("a", role="activation"),
+                    _hidden_in("b", role="activation")],
+        [_hidden_out("y", role="activation")]),
+    "Op LayerNorm": _operator(
+        "Op LayerNorm", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"eps": "float"}),
+    "Op RMSNorm": _operator(
+        "Op RMSNorm", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"eps": "float"}),
+    "Op RoPE": _operator(
+        "Op RoPE", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"base": "float"}),
+    "Op Softmax": _operator(
+        "Op Softmax", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"axis": "int"}),
+    "Op Causal Mask": _operator(
+        "Op Causal Mask", [_hidden_in("scores", role="activation")],
+        [_hidden_out("masked", role="activation")]),
+    "Op Embedding Lookup": _operator(
+        "Op Embedding Lookup",
+        [_forward_port("ids", "in", _TOKENS, role="tokens")],
+        [_hidden_out("embedding", role="activation")],
+        {"vocab_size": "int", "d_model": "int"}),
+    "Op Conv1D": _operator(
+        "Op Conv1D", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"kernel_size": "int"}),
+    "Op SSM Scan": _operator(
+        "Op SSM Scan", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"d_state": "int"}),
+    "Op Router": _operator(
+        "Op Router", [_hidden_in("x", role="activation")],
+        [_hidden_out("routing", role="activation")], {"n_experts": "int"}),
+    "Op TopK": _operator(
+        "Op TopK", [_hidden_in("routing", role="activation")],
+        [_hidden_out("values", role="activation"),
+         _forward_port("indices", "out", _TOPK_IDS, role="indices")],
+        {"k": "int"}),
+    "Op Dispatch": _operator(
+        "Op Dispatch", [_hidden_in("values", role="activation"),
+                        _forward_port("indices", "in", _TOPK_IDS,
+                                      role="indices")],
+        [_hidden_out("dispatched", role="activation")]),
+    "Op Combine": _operator(
+        "Op Combine", [_hidden_in("dispatched", role="activation")],
+        [_hidden_out("combined", role="activation")]),
+    "Op Cast": _operator(
+        "Op Cast", [_hidden_in("x", role="activation")],
+        [_hidden_out("y", role="activation")], {"dtype": "str"}),
+}
+
+FORWARD_REGISTRY = {**FORWARD_COMPONENTS, **FORWARD_OPERATORS}
+FORWARD_NODE_TYPES = set(FORWARD_REGISTRY)
+TYPED_REGISTRY.update(FORWARD_REGISTRY)
+
+
 class ShapeInference:
     """Unify connected typed ports and report node/port-attributed errors."""
 
@@ -447,3 +653,366 @@ def lower_typed_ir(blueprint: dict, graph, cfg=None, module_plan=None):
         "edges": edges,
         "module_plan": module_plan,
     }, []
+
+
+COMPONENT_PLAN_VERSION = FORWARD_CATALOG_VERSION
+
+
+def _forward_incoming(graph, forward_ids):
+    incoming = {}
+    for edge in graph.edges:
+        if edge.source in forward_ids and edge.target in forward_ids:
+            incoming.setdefault((edge.target, edge.target_port), []).append(edge)
+    return incoming
+
+
+def _positive_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def validate_forward_graph(graph, cfg=None) -> list[str]:
+    """Validate required ports and template/repeat structure for forward nodes.
+
+    All errors are attributed to a node (and port where relevant). Registry
+    closure and dtype/rank/dim unification are handled by ``lower_typed_ir``.
+    """
+    forward_ids = {node.id for node in graph.nodes
+                   if node.spec.op in FORWARD_NODE_TYPES}
+    if not forward_ids:
+        return []
+    errors = []
+    nodes = {node.id: node for node in graph.nodes}
+    incoming = _forward_incoming(graph, forward_ids)
+    for node_id in sorted(forward_ids):
+        spec = FORWARD_REGISTRY[nodes[node_id].spec.op]
+        for port in spec.inputs:
+            edges = incoming.get((node_id, port.name), ())
+            if port.optional:
+                continue
+            if port.repeatable:
+                minimum = max(1, port.min_fan_in)
+                if len(edges) < minimum:
+                    errors.append(
+                        f"node {node_id!r}: input port {port.name!r} needs at "
+                        f"least {minimum} connection(s)")
+            elif not edges:
+                errors.append(
+                    f"node {node_id!r}: required input port {port.name!r} is "
+                    "not connected")
+    consumed_by = {}
+    for node_id in sorted(forward_ids):
+        node = nodes[node_id]
+        spec = FORWARD_REGISTRY[node.spec.op]
+        if not spec.repeat:
+            continue
+        body_edges = incoming.get((node_id, "body"), ())
+        if len(body_edges) != 1:
+            errors.append(
+                f"node {node_id!r}: input port 'body' needs exactly one "
+                "Transformer Block Template")
+            continue
+        body_id = body_edges[0].source
+        body = nodes.get(body_id)
+        if body is None or not FORWARD_REGISTRY[body.spec.op].template:
+            errors.append(
+                f"node {node_id!r}: input port 'body' must receive a "
+                "Transformer Block Template")
+            continue
+        if body_id in consumed_by:
+            errors.append(
+                f"node {node_id!r}: template {body_id!r} is already consumed by "
+                f"Block Repeat {consumed_by[body_id]!r}")
+            continue
+        consumed_by[body_id] = node_id
+        config = node.config or {}
+        if "count" in config:
+            if not _positive_count(config["count"]):
+                errors.append(
+                    f"node {node_id!r}: config 'count' must be an integer >= 1")
+        elif cfg is not None and not _positive_count(getattr(cfg, "n_layer", 0)):
+            errors.append(
+                f"node {node_id!r}: config 'count' must be given (no n_layer)")
+    return errors
+
+
+def _topological_forward_order(graph, forward_ids):
+    adjacency = {node_id: set() for node_id in forward_ids}
+    indegree = {node_id: 0 for node_id in forward_ids}
+    for edge in graph.edges:
+        if edge.source in forward_ids and edge.target in forward_ids:
+            if edge.target not in adjacency[edge.source]:
+                adjacency[edge.source].add(edge.target)
+                indegree[edge.target] += 1
+    ready = sorted(node_id for node_id in forward_ids if indegree[node_id] == 0)
+    order = []
+    while ready:
+        node_id = ready.pop(0)
+        order.append(node_id)
+        for target in sorted(adjacency[node_id]):
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                ready.append(target)
+                ready.sort()
+    order.extend(sorted(forward_ids - set(order)))
+    return order
+
+
+def _forward_default_config(op, cfg):
+    if cfg is None:
+        return {}
+    get = lambda name, default=None: getattr(cfg, name, default)  # noqa: E731
+    if op == "Embedding":
+        return {"vocab_size": get("vocab_size"), "d_model": get("d_model")}
+    if op == "Attention Core":
+        return {"n_heads": get("n_heads"), "head_dim": get("head_dim")}
+    if op == "SSM Mixer":
+        return {"d_state": get("mamba_d_state"),
+                "d_conv": get("mamba_d_conv"), "expand": get("mamba_expand")}
+    if op == "Dense FeedForward":
+        return {"d_ff": get("dense_d_ff") or get("expert_d_ff")}
+    if op == "Routed MoE FFN":
+        return {"n_experts": get("n_experts"), "top_k": get("top_k"),
+                "d_ff": get("expert_d_ff")}
+    if op == "LM Head":
+        return {"tie_weights": get("tie_weights")}
+    if op in ("Norm", "Transformer Block Template"):
+        return {"norm": "rms" if get("rms_norm") else "layer"}
+    return {}
+
+
+def _component_config(op, raw, cfg):
+    merged = {**_forward_default_config(op, cfg), **dict(raw or {})}
+    return {key: merged[key] for key in sorted(merged)}
+
+
+def _port_payload(port, resolved):
+    payload = dict(resolved)
+    payload["role"] = port.role
+    payload["optional"] = port.optional
+    payload["repeatable"] = port.repeatable
+    return payload
+
+
+def _ports_payload(ports, resolved_map):
+    return {port.name: _port_payload(port, resolved_map[port.name])
+            for port in ports}
+
+
+def _edge_key(edge):
+    return (edge["from_node"], edge["from_port"],
+            edge["to_node"], edge["to_port"])
+
+
+def lower_component_plan(graph, typed_ir, cfg=None):
+    """Lower a forward catalog graph to a normalized, versioned component plan.
+
+    Returns ``(component_plan, errors)``. ``component_plan`` is ``None`` for
+    graphs that contain no forward catalog nodes, so baseline compilation is
+    untouched. Template instances and Block Repeat bodies are expanded
+    deterministically into independent component instances with stable ids.
+    """
+    forward_ids = {node.id for node in graph.nodes
+                   if node.spec.op in FORWARD_NODE_TYPES}
+    if not forward_ids:
+        return None, []
+    nodes = {node.id: node for node in graph.nodes}
+    errors = validate_forward_graph(graph, cfg)
+    if errors:
+        return None, errors
+    ops = {entry["id"]: entry for entry in typed_ir["ops"]}
+    order = _topological_forward_order(graph, forward_ids)
+    position = {node_id: index for index, node_id in enumerate(order)}
+
+    repeat_ids = [node_id for node_id in order
+                  if FORWARD_REGISTRY[nodes[node_id].spec.op].repeat]
+    template_for_repeat = {}
+    repeat_instances = {}
+    repeat_aux = {}
+    alias_in = {}
+    alias_out = {}
+    instances = {}
+    repeats = []
+    consumed_templates = set()
+    for repeat_id in repeat_ids:
+        incoming = [edge for edge in graph.edges
+                    if edge.target == repeat_id and edge.target_port == "body"]
+        template_id = incoming[0].source
+        consumed_templates.add(template_id)
+        template_node = nodes[template_id]
+        template_spec = FORWARD_REGISTRY[template_node.spec.op]
+        config = dict(template_node.config or {})
+        count = (nodes[repeat_id].config or {}).get("count")
+        if count is None:
+            count = getattr(cfg, "n_layer", 1)
+        template_for_repeat[repeat_id] = (template_id, int(count))
+        ids = [f"{repeat_id}/{template_id}/{index}" for index in range(count)]
+        repeat_instances[repeat_id] = ids
+        for index, instance_id in enumerate(ids):
+            instance_config = {**config, "index": index}
+            instances[instance_id] = {
+                "id": instance_id,
+                "op": template_spec.op,
+                "kind": "template_instance",
+                "origin": template_id,
+                "template": template_id,
+                "index": index,
+                "config": _component_config(
+                    template_spec.op, instance_config, cfg),
+                "inputs": _ports_payload(
+                    template_spec.inputs, ops[template_id]["inputs"]),
+                "outputs": _ports_payload(
+                    template_spec.outputs, ops[template_id]["outputs"]),
+            }
+        alias_in[(template_id, "hidden")] = (ids[0], "hidden")
+        alias_out[(template_id, "hidden")] = (ids[-1], "hidden")
+        alias_in[(repeat_id, "body")] = None
+        alias_out[(repeat_id, "hidden")] = (ids[-1], "hidden")
+        if any(port.name == "aux" for port in template_spec.outputs):
+            alias_out[(template_id, "aux")] = (ids[-1], "aux")
+            alias_out[(repeat_id, "aux")] = (ids[-1], "aux")
+        aux_edges = []
+        if any(port.name == "aux" for port in template_spec.outputs):
+            aux_type = dict(ops[template_id]["outputs"]["aux"])
+            for instance_id in ids:
+                aux_edges.append({
+                    "from_node": instance_id, "from_port": "aux",
+                    "to_node": repeat_id, "to_port": "aux",
+                    "type": aux_type, "aggregate": True,
+                })
+        repeat_aux[repeat_id] = aux_edges
+        repeats.append({
+            "id": repeat_id,
+            "template": template_id,
+            "count": count,
+            "instances": ids,
+            "aux": aux_edges,
+        })
+
+    components = []
+    for node_id in order:
+        if node_id in consumed_templates or node_id in repeat_ids:
+            continue
+        node = nodes[node_id]
+        spec = FORWARD_REGISTRY[node.spec.op]
+        entry = {
+            "id": node_id,
+            "op": spec.op,
+            "kind": "template_instance" if spec.template else spec.kind,
+            "origin": node_id,
+            "template": node_id if spec.template else None,
+            "index": ((node.config or {}).get("index")
+                      if spec.template else None),
+            "config": _component_config(spec.op, node.config, cfg),
+            "inputs": _ports_payload(spec.inputs, ops[node_id]["inputs"]),
+            "outputs": _ports_payload(spec.outputs, ops[node_id]["outputs"]),
+        }
+        components.append((position[node_id], 0, 0, node_id, entry))
+    for repeat_id in sorted(repeat_ids, key=lambda rid: position[rid]):
+        ids = repeat_instances[repeat_id]
+        for index, instance_id in enumerate(ids):
+            components.append(
+                (position[repeat_id], 1, index, instance_id,
+                 instances[instance_id]))
+    components.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+    component_entries = [item[4] for item in components]
+    allowed = {entry["id"] for entry in component_entries}
+
+    edges = []
+    aux = []
+
+    def add_edge(source, source_port, target, target_port, port_type):
+        if source not in allowed or target not in allowed:
+            return
+        edge = {"from_node": source, "from_port": source_port,
+                "to_node": target, "to_port": target_port,
+                "type": dict(port_type) if port_type else None}
+        if edge not in edges:
+            edges.append(edge)
+
+    for edge in graph.edges:
+        if edge.source not in forward_ids or edge.target not in forward_ids:
+            continue
+        source, source_port = edge.source, edge.source_port
+        target, target_port = edge.target, edge.target_port
+        if (source, source_port) in alias_out:
+            mapped = alias_out[(source, source_port)]
+            if mapped is None:
+                continue
+            source, source_port = mapped
+        if (target, target_port) in alias_in:
+            mapped = alias_in[(target, target_port)]
+            if mapped is None:
+                continue
+            target, target_port = mapped
+        port_type = ops[edge.source]["outputs"].get(edge.source_port)
+        add_edge(source, source_port, target, target_port, port_type)
+        if port_type is not None:
+            source_spec = FORWARD_REGISTRY[nodes[edge.source].spec.op]
+            source_port_spec = next(
+                (p for p in source_spec.outputs
+                 if p.name == edge.source_port), None)
+            if source_port_spec is not None and source_port_spec.role == "aux":
+                aux.append({"from_node": source, "from_port": source_port,
+                            "to_node": target, "to_port": target_port,
+                            "type": dict(port_type)})
+
+    for repeat_id in repeat_ids:
+        template_id, count = template_for_repeat[repeat_id]
+        hidden_type = dict(ops[template_id]["outputs"]["hidden"])
+        ids = repeat_instances[repeat_id]
+        for index in range(count - 1):
+            add_edge(ids[index], "hidden", ids[index + 1], "hidden",
+                     hidden_type)
+        aux.extend(repeat_aux[repeat_id])
+
+    edges.sort(key=_edge_key)
+    residuals = []
+    for entry in component_entries:
+        if entry["op"] not in ("Residual Add", "Op Add"):
+            continue
+        fan_in = sum(1 for edge in edges
+                     if edge["to_node"] == entry["id"]
+                     and edge["to_port"] == "activations")
+        residuals.append({"id": entry["id"], "op": entry["op"],
+                          "fan_in": fan_in,
+                          "inputs": [
+                              {"from_node": edge["from_node"],
+                               "from_port": edge["from_port"]}
+                              for edge in edges
+                              if edge["to_node"] == entry["id"]
+                              and edge["to_port"] == "activations"]})
+    residuals.sort(key=lambda item: item["id"])
+
+    templates = []
+    for template_id in sorted(
+            {entry["template"] for entry in component_entries
+             if entry["template"] is not None}):
+        node = nodes[template_id]
+        spec = FORWARD_REGISTRY[node.spec.op]
+        repeat_id = None
+        for rid, (tid, _count) in template_for_repeat.items():
+            if tid == template_id:
+                repeat_id = rid
+                break
+        templates.append({
+            "id": template_id,
+            "op": spec.op,
+            "inputs": _ports_payload(spec.inputs, ops[template_id]["inputs"]),
+            "outputs": _ports_payload(
+                spec.outputs, ops[template_id]["outputs"]),
+            "config_types": dict(spec.config_types),
+            "repeat": repeat_id,
+        })
+    repeats.sort(key=lambda item: position[item["id"]])
+
+    plan = {
+        "version": COMPONENT_PLAN_VERSION,
+        "catalog_version": FORWARD_CATALOG_VERSION,
+        "components": component_entries,
+        "edges": edges,
+        "templates": templates,
+        "repeats": repeats,
+        "aux": aux,
+        "residuals": residuals,
+    }
+    return plan, []
