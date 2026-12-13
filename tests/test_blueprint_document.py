@@ -5,6 +5,7 @@ These tests sit on the public document seams: ``normalize_blueprint``,
 ``compile_blueprint``. They assert lossless unknown-field round-trip, additive
 legacy normalization, atomic saves, and deterministic preset synthesis.
 """
+
 from __future__ import annotations
 
 import json
@@ -36,9 +37,15 @@ def test_unknown_fields_round_trip_through_normalize_and_save(tmp_path):
     bp = blueprint.new_blueprint("roundtrip", "demo")
     bp["vendor_extension"] = {"keep": [1, 2, 3]}
     bp["nodes"][0]["ui"] = {"collapsed": True}
-    bp["edges"] = [{"from_node": "preset", "from_port": "config",
-                    "to_node": "core", "to_port": "config",
-                    "label": "config link"}]
+    bp["edges"] = [
+        {
+            "from_node": "preset",
+            "from_port": "config",
+            "to_node": "core",
+            "to_port": "config",
+            "label": "config link",
+        }
+    ]
     bp["metadata"]["origin"] = "unit-test"
     bp["viewport"]["grid"] = 12
     bp["train_settings"]["warmup"] = 7
@@ -89,8 +96,7 @@ def test_legacy_v1_loads_without_migration_and_saves_additively(tmp_path):
     assert loaded["vendor_extension"] == {"keep": "legacy"}
     assert loaded["nodes"] == legacy["nodes"]
     assert loaded["edges"] == legacy["edges"]
-    before_fingerprint = blueprint.compile_blueprint(loaded)["compiled"][
-        "fingerprint"]
+    before_fingerprint = blueprint.compile_blueprint(loaded)["compiled"]["fingerprint"]
 
     raw_path.write_text(json.dumps(loaded, indent=2))
     blueprint.save_blueprint(loaded, tmp_path)
@@ -105,8 +111,10 @@ def test_legacy_v1_loads_without_migration_and_saves_additively(tmp_path):
     assert saved["name"] == legacy["name"]
     assert saved["id"] == legacy["id"]
     assert saved["metadata"]["origin"] == "hand-written"
-    assert blueprint.compile_blueprint(saved)["compiled"][
-        "fingerprint"] == before_fingerprint
+    assert (
+        blueprint.compile_blueprint(saved)["compiled"]["fingerprint"]
+        == before_fingerprint
+    )
 
 
 def test_blueprint_from_preset_is_deterministic_and_leaves_presets_alone():
@@ -121,11 +129,11 @@ def test_blueprint_from_preset_is_deterministic_and_leaves_presets_alone():
     assert first["blueprint_version"] == blueprint.BLUEPRINT_VERSION
     assert first["ir_version"] == blueprint.IR_VERSION
     assert _core(first)["config"] == overrides
-    preset_node = next(node for node in first["nodes"]
-                       if node["type"] == "Preset/Base")
+    preset_node = next(node for node in first["nodes"] if node["type"] == "Preset/Base")
     assert preset_node["config"] == {"preset": "demo"}
-    export_node = next(node for node in first["nodes"]
-                       if node["type"] == "Export Target")
+    export_node = next(
+        node for node in first["nodes"] if node["type"] == "Export Target"
+    )
     assert export_node["config"] == {"targets": ["checkpoint_pt"]}
     assert first["edges"] == []
     assert first["train_settings"] == {"block_size": 96}
@@ -140,7 +148,8 @@ def test_blueprint_from_preset_is_deterministic_and_leaves_presets_alone():
 
 def test_synthesized_blueprint_saves_and_reloads_identically(tmp_path):
     synthesized = blueprint.blueprint_from_preset(
-        "synth-save", "demo", {"n_layer": 5}, {"block_size": 64})
+        "synth-save", "demo", {"n_layer": 5}, {"block_size": 64}
+    )
 
     path = blueprint.save_blueprint(synthesized, tmp_path)
     loaded = blueprint.load_blueprint("synth-save", tmp_path)
@@ -148,10 +157,8 @@ def test_synthesized_blueprint_saves_and_reloads_identically(tmp_path):
 
     assert _core(loaded)["config"] == {"n_layer": 5}
     assert loaded["train_settings"] == {"block_size": 64}
-    assert loaded["compiled"]["fingerprint"] == \
-        synthesized["compiled"]["fingerprint"]
-    assert saved["compiled"]["fingerprint"] == \
-        synthesized["compiled"]["fingerprint"]
+    assert loaded["compiled"]["fingerprint"] == synthesized["compiled"]["fingerprint"]
+    assert saved["compiled"]["fingerprint"] == synthesized["compiled"]["fingerprint"]
 
 
 def test_canvas_and_json_edits_share_one_document(tmp_path):
@@ -166,8 +173,9 @@ def test_canvas_and_json_edits_share_one_document(tmp_path):
     assert loaded["nodes"][0]["position"] == {"x": 12, "y": 34}
     assert loaded["nodes"][1]["config"]["n_layer"] == 6
     assert loaded["vendor_extension"] == {"note": "keep"}
-    assert blueprint.compile_blueprint(loaded)["compiled"][
-        "arch_overrides"] == {"n_layer": 6}
+    assert blueprint.compile_blueprint(loaded)["compiled"]["arch_overrides"] == {
+        "n_layer": 6
+    }
 
 
 def test_save_is_atomic(tmp_path, monkeypatch):
