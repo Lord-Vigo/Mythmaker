@@ -142,7 +142,8 @@ def build_runnable_spec(*, config=None, summary=None, module_plan=None,
                         blockers=None, fingerprint=None, errors=None,
                         warnings=None, versions=None, blueprint_version=None,
                         ir_version=None, compiler_version=None,
-                        graph_plan_version=None, typed_ir=None) -> dict:
+                        graph_plan_version=None, typed_ir=None,
+                        component_plan=None) -> dict:
     """Build the canonical Runnable Spec from already-resolved pieces."""
     errors = list(errors or [])
     warnings = list(warnings or [])
@@ -173,7 +174,7 @@ def build_runnable_spec(*, config=None, summary=None, module_plan=None,
     if fingerprint is None and config is not None:
         fingerprint = _resolved_fingerprint(config, module_plan,
                                             resolved_versions)
-    return {
+    spec = {
         "version": RUNNABLE_SPEC_VERSION,
         "versions": resolved_versions,
         "config": config,
@@ -187,6 +188,9 @@ def build_runnable_spec(*, config=None, summary=None, module_plan=None,
         "warnings": warnings,
         "typed_ir": typed_ir,
     }
+    if component_plan is not None:
+        spec["component_plan"] = component_plan
+    return spec
 
 
 def compiled_cache_from_spec(spec: dict, *, arch_overrides=None,
@@ -229,6 +233,7 @@ def normalize_runnable_spec(data, *, summary=None, module_plan=None,
             warnings=warnings if warnings is not None else data.get("warnings"),
             versions=data.get("versions"),
             typed_ir=data.get("typed_ir"),
+            component_plan=data.get("component_plan"),
         )
     return runnable_spec_from_config(data, summary=summary, errors=errors,
                                      warnings=warnings,
