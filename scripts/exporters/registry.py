@@ -5,8 +5,6 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from graph_plan import graph_plan_blockers
-
 CAPABILITY_TARGET_IDS = ("checkpoint_pt", "gguf_qwen2moe", "gguf_gpt",
                          "gguf_qwen2_dense", "gguf_gpt2moe",
                          "hf_safetensors")
@@ -42,12 +40,29 @@ def target_extension(target_id):
     return _EXTENSIONS.get(target_id, "")
 
 
-def check_target(target_id, cfg):
+def _resolve_cfg(cfg, spec):
+    if cfg is None and spec is not None and spec.get("config"):
+        from moe_gpt import MoEConfig
+        cfg = MoEConfig(**spec["config"])
+    return cfg
+
+
+def _blockers(cfg, spec):
+    if spec is not None:
+        return list(spec.get("blockers") or [])
+    if cfg is not None:
+        from runnable_spec import blockers_for_config
+        return blockers_for_config(cfg)
+    return []
+
+
+def check_target(target_id, cfg=None, *, spec=None):
     if target_id not in CAPABILITY_TARGET_IDS:
         raise ValueError(f"unknown export target: {target_id!r}")
     if target_id == "checkpoint_pt":
         return []
-    blockers = graph_plan_blockers(cfg)
+    cfg = _resolve_cfg(cfg, spec)
+    blockers = _blockers(cfg, spec)
     if blockers:
         return blockers
     if target_id == "gguf_qwen2moe":
@@ -87,8 +102,9 @@ def writer_for(target_id):
     raise ValueError(f"unknown export target: {target_id!r}")
 
 
-def capabilities(cfg=None, errors=None):
+def capabilities(cfg=None, errors=None, *, spec=None):
     errors = list(errors or [])
+    cfg = _resolve_cfg(cfg, spec)
     ok = not errors
     compile_reason = ("blueprint has compile errors; fix errors before export"
                       if errors else None)
@@ -99,7 +115,7 @@ def capabilities(cfg=None, errors=None):
             continue
         target_reasons = [compile_reason] if compile_reason else []
         if cfg is not None:
-            target_reasons.extend(check_target(target, cfg))
+            target_reasons.extend(check_target(target, cfg, spec=spec))
         reasons[target] = target_reasons
     caps = {
         "trainable": ok,

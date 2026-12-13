@@ -27,6 +27,8 @@ from graph_plan import (GRAPH_PLAN_VERSION, MAX_BLOCK_STACK_FAN_IN,
 from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS,
                      ARCH_STRINGS, ARCH_ZERO_OK, PRESETS, build_config,
                      resolve_mixer_plan, summarize_config, validate_arch)
+from runnable_spec import (blockers_for_config, build_runnable_spec,
+                           compiled_cache_from_spec, module_plan_from_config)
 
 BLUEPRINT_VERSION = 1
 LEGACY_IR_VERSION = 0
@@ -710,18 +712,29 @@ def compile_blueprint(data) -> dict:
     }
     fingerprint_input = _semantic_fingerprint_input(
         blueprint, arch, settings, graph_plan)
-    compiled = {
-        "arch_overrides": arch,
-        "train_settings": settings,
-        "summary": summary,
-        "config": summary.get("config") if summary else None,
-        "graph": graph_summary,
-        "graph_plan": graph_plan,
-        "warnings": warnings,
-        "errors": errors,
-        "export_capabilities": capabilities,
-        "fingerprint": _digest(fingerprint_input),
-    }
+    module_plan = (module_plan_from_config(cfg, summary)
+                   if cfg is not None else None)
+    spec = build_runnable_spec(
+        config=summary.get("config") if summary else None,
+        summary=summary,
+        module_plan=module_plan,
+        capabilities=capabilities,
+        blockers=blockers_for_config(cfg, errors),
+        fingerprint=_digest(fingerprint_input),
+        errors=errors,
+        warnings=warnings,
+        blueprint_version=BLUEPRINT_VERSION,
+        ir_version=graph.ir_version,
+        compiler_version=COMPILER_VERSION,
+        graph_plan_version=GRAPH_PLAN_VERSION,
+    )
+    compiled = compiled_cache_from_spec(
+        spec,
+        arch_overrides=arch,
+        train_settings=settings,
+        graph=graph_summary,
+        graph_plan=graph_plan,
+    )
     return {
         "ok": not errors,
         "errors": errors,

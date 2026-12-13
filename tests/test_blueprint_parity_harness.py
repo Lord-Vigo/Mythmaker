@@ -6,6 +6,7 @@ Single command (from repo root, with project venv):
 This is additive/no-behavior-change: it captures current baseline behavior so
 later migration slices can prove no breakage.
 """
+
 from __future__ import annotations
 
 import json
@@ -100,8 +101,16 @@ def test_quick_tuning_form_matches_manual_compile(name, case):
 
 
 def test_quick_tuning_compile_deterministic():
-    form = {"name": "qt-det", "preset": "ssd", "d_model": 512, "n_layer": 4,
-            "n_heads": 8, "head_dim": 64, "rms_norm": 1, "block_size": 128}
+    form = {
+        "name": "qt-det",
+        "preset": "ssd",
+        "d_model": 512,
+        "n_layer": 4,
+        "n_heads": 8,
+        "head_dim": 64,
+        "rms_norm": 1,
+        "block_size": 128,
+    }
     fps = []
     for _ in range(3):
         bp = blueprint.blueprint_from_form(form)
@@ -111,26 +120,52 @@ def test_quick_tuning_compile_deterministic():
 
 def test_run_config_smoke_and_argv_stability():
     settings = {
-        "preset": "demo", "steps": 5, "batch_size": 1, "block_size": 64,
-        "lr": 1e-3, "eval_every": 0, "dataset": "processed", "device": "cpu",
-        "adam_states": "int8", "save": True,
+        "preset": "demo",
+        "steps": 5,
+        "batch_size": 1,
+        "block_size": 64,
+        "lr": 1e-3,
+        "eval_every": 0,
+        "dataset": "processed",
+        "device": "cpu",
+        "adam_states": "int8",
+        "save": True,
     }
     norm = normalize_settings(settings)
     assert norm["preset"] == "demo"
     assert norm["device"] == "cpu"
-    cmd = build_run_argv(python_exe="python", train_script=Path("/tmp/train.py"),
-                         settings=norm, run_name="parity-smoke", resume=None)
+    cmd = build_run_argv(
+        python_exe="python",
+        train_script=Path("/tmp/train.py"),
+        settings=norm,
+        run_name="parity-smoke",
+        resume=None,
+    )
     # stable key flags present
     assert cmd[:4] == ["python", "-u", "-B", "/tmp/train.py"]
-    for flag in ("--preset", "--steps", "--batch-size", "--block-size", "--device", "--run-name"):
+    for flag in (
+        "--preset",
+        "--steps",
+        "--batch-size",
+        "--block-size",
+        "--device",
+        "--run-name",
+    ):
         assert flag in cmd
     assert "--int8-states" in cmd
     assert "--save" in cmd
 
     # graph plan normalization path
-    gp = normalize_graph_plan({"version": 1, "layers": [{"mixer": "attention"}] * 4}, n_layer=4)
-    cmd2 = build_run_argv(python_exe="python", train_script=Path("/tmp/train.py"),
-                          settings=norm | {"graph_plan": gp}, run_name="g", resume=None)
+    gp = normalize_graph_plan(
+        {"version": 1, "layers": [{"mixer": "attention"}] * 4}, n_layer=4
+    )
+    cmd2 = build_run_argv(
+        python_exe="python",
+        train_script=Path("/tmp/train.py"),
+        settings=norm | {"graph_plan": gp},
+        run_name="g",
+        resume=None,
+    )
     assert "--graph-plan" in cmd2
 
 
@@ -191,25 +226,47 @@ def test_export_capability_blocker_expectations():
     for preset_name, expected in GOLDEN["presets"].items():
         cfg = presets.build_config(preset_name)
         caps = expected["export_capabilities"]
-        for target in ("checkpoint_pt", "gguf_qwen2moe", "gguf_gpt", "gguf_qwen2_dense", "gguf_gpt2moe", "hf_safetensors"):
+        for target in (
+            "checkpoint_pt",
+            "gguf_qwen2moe",
+            "gguf_gpt",
+            "gguf_qwen2_dense",
+            "gguf_gpt2moe",
+            "hf_safetensors",
+        ):
             reasons = check_target(target, cfg)
-            assert (len(reasons) == 0) is caps[target], (preset_name, target, reasons, caps[target])
+            assert (len(reasons) == 0) is caps[target], (
+                preset_name,
+                target,
+                reasons,
+                caps[target],
+            )
             assert reasons == caps["reasons"][target], (preset_name, target)
 
     # explicit known-supported smoke
     assert check_target("gguf_qwen2moe", presets.build_config("ssd")) == []
     assert check_target("hf_safetensors", presets.build_config("ssd")) == []
     assert check_target("gguf_gpt", presets.build_config("dense-gpt2-demo")) == []
-    assert check_target("gguf_qwen2_dense", presets.build_config("dense-qwen2-demo")) == []
-    assert check_target("hf_safetensors", presets.build_config("dense-qwen2-demo")) == []
+    assert (
+        check_target("gguf_qwen2_dense", presets.build_config("dense-qwen2-demo")) == []
+    )
+    assert (
+        check_target("hf_safetensors", presets.build_config("dense-qwen2-demo")) == []
+    )
 
 
-@pytest.mark.parametrize("script", [
-    "scripts/test_gguf_parity.py",
-    "scripts/test_hf_parity.py",
-])
+@pytest.mark.parametrize(
+    "script",
+    [
+        "scripts/test_gguf_parity.py",
+        "scripts/test_hf_parity.py",
+    ],
+)
 def test_selected_export_parity_scripts(script):
     # Selected parity checks for supported targets (real export+roundtrip).
-    proc = subprocess.run([sys.executable, str(ROOT / script)], cwd=ROOT,
-                          capture_output=True, text=True)
-    assert proc.returncode == 0, f"{script} failed\nSTDOUT:\n{proc.stdout[-2000:]}\nSTDERR:\n{proc.stderr[-2000:]}"
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / script)], cwd=ROOT, capture_output=True, text=True
+    )
+    assert proc.returncode == 0, (
+        f"{script} failed\nSTDOUT:\n{proc.stdout[-2000:]}\nSTDERR:\n{proc.stderr[-2000:]}"
+    )
