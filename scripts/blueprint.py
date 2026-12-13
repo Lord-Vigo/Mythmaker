@@ -29,6 +29,7 @@ from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS,
                      resolve_mixer_plan, summarize_config, validate_arch)
 from runnable_spec import (blockers_for_config, build_runnable_spec,
                            compiled_cache_from_spec, module_plan_from_config)
+from typed_ir import lower_typed_ir
 
 BLUEPRINT_VERSION = 1
 LEGACY_IR_VERSION = 0
@@ -684,6 +685,15 @@ def compile_blueprint(data) -> dict:
         except (KeyError, ValueError, TypeError) as exc:
             errors.append(str(exc))
 
+    typed_ir = None
+    if not errors and cfg is not None and graph.ir_version >= IR_VERSION:
+        typed_ir, typed_errors = lower_typed_ir(
+            blueprint, graph, cfg, module_plan=graph_plan)
+        if typed_errors:
+            errors.extend(typed_errors)
+            graph_plan = None
+            typed_ir = None
+
     summary = None
     if cfg is not None:
         try:
@@ -714,6 +724,8 @@ def compile_blueprint(data) -> dict:
         blueprint, arch, settings, graph_plan)
     module_plan = (module_plan_from_config(cfg, summary)
                    if cfg is not None else None)
+    if typed_ir is not None:
+        typed_ir = {**typed_ir, "module_plan": module_plan}
     spec = build_runnable_spec(
         config=summary.get("config") if summary else None,
         summary=summary,
@@ -723,6 +735,7 @@ def compile_blueprint(data) -> dict:
         fingerprint=_digest(fingerprint_input),
         errors=errors,
         warnings=warnings,
+        typed_ir=typed_ir,
         blueprint_version=BLUEPRINT_VERSION,
         ir_version=graph.ir_version,
         compiler_version=COMPILER_VERSION,
