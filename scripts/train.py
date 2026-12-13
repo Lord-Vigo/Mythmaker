@@ -66,8 +66,8 @@ from dataset_artifacts import (check_bin_ids as check_dataset_bin_ids,
                                read_dict as read_json_dict,
                                validate_dataset_for_training,
                                validate_resume_compatibility)
-from graph_plan import apply_graph_plan
-from run_launch import normalize_graph_plan, resolve_run_device
+from run_launch import resolve_run_device
+from runnable_spec import apply_module_plan
 from run_protocol import atomic_write_json, clear_control, read_control, write_status
 from moe_gpt import (DENSE_TARGETS, MAMBA_COMBINES, MAMBA_NORMS, MIXER_TYPES,
                      MODEL_FAMILIES, POSITION_TYPES, AdamBF16States,
@@ -494,8 +494,7 @@ def main():
         p.error(f"model vocab {cfg.vocab_size} does not match dataset meta vocab {meta_vs}")
     if args.graph_plan is not None:
         try:
-            graph_plan = normalize_graph_plan(args.graph_plan, n_layer=cfg.n_layer)
-            apply_graph_plan(cfg, graph_plan)
+            apply_module_plan(cfg, args.graph_plan)
         except (TypeError, ValueError) as e:
             p.error(f"--graph-plan invalid: {e}")
     z_coef = args.z_loss_coef if args.z_loss_coef is not None else cfg.z_loss_coef
