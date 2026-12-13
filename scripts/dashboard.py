@@ -32,13 +32,14 @@ sys.path.insert(0, str(MODELS_DIR))
 
 from blueprint import OP_REGISTRY
 from graph_plan import (GRAPH_PLAN_VERSION, MAX_N_LAYER, UI_GRAPH_EDGE_LIMIT,
-                         UI_GRAPH_NODE_LIMIT, apply_graph_plan,
-                         validate_graph_plan)
+                         UI_GRAPH_NODE_LIMIT)
 from device_support import (device_details, device_name, free_vram_gib,
                             resolve_device)
 from presets import PRESETS
 import dataset_artifacts
 from run_launch import build_run_argv, estimate_required_gib, normalize_graph_plan, normalize_settings
+from runnable_spec import (apply_module_plan, runnable_spec_from_config,
+                           runnable_spec_from_preset)
 import run_protocol
 
 RUN_NAME_ARG_KEYS = ("preset", "steps", "batch_size", "block_size", "lr",
@@ -849,22 +850,26 @@ class Hub:
             return False, f"run name '{run_name}' already has metrics; pick another"
 
         from moe_gpt import MoEConfig
-        from presets import build_config, resolve_mixer_plan, summarize_config
+        from presets import build_config, summarize_config
         try:
             if resume:
                 summary = self.ckpt_run_summary(resume)
                 cfg = (MoEConfig(**summary["config"]) if summary
                        and summary.get("config") else None)
-            elif norm["arch"] or norm["graph_plan"]:
+                spec = (runnable_spec_from_config(cfg, summary=summary)
+                        if cfg is not None else None)
+            else:
                 cfg = build_config(preset, block_size=norm["block_size"],
                                    overrides=norm["arch"])
                 if norm["graph_plan"] is not None:
-                    apply_graph_plan(cfg, norm["graph_plan"])
-                    resolve_mixer_plan(cfg)
-                summary = summarize_config(cfg, None)
-            else:
-                cfg = build_config(preset, block_size=norm["block_size"])
-                summary = self.summaries.get(preset) or summarize_config(cfg, preset)
+                    apply_module_plan(cfg, norm["graph_plan"])
+                if norm["arch"] or norm["graph_plan"]:
+                    summary = summarize_config(cfg, None)
+                else:
+                    summary = (self.summaries.get(preset)
+                               or summarize_config(cfg, preset))
+                spec = runnable_spec_from_config(cfg, summary=summary)
+            summary = spec["summary"] if spec is not None else summary
             need = estimate_required_gib(summary, cfg, adam_states=norm["adam_states"],
                                          batch_size=norm["batch_size"],
                                          block_size=norm["block_size"])
@@ -4637,12 +4642,8 @@ class Handler(BaseHTTPRequestHandler):
                 if cached:
                     self._send(200, cached["body"], "application/json")
                     return
-            from exporters.registry import capabilities as export_capabilities
-            from moe_gpt import MoEConfig
             from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_KEYS,
-                                 ARCH_STRINGS, ARCH_ZERO_OK, PRESETS,
-                                 build_config, resolve_mixer_plan,
-                                 summarize_config)
+                                 ARCH_STRINGS, ARCH_ZERO_OK, PRESETS)
             q = self._query_param
             preset = q("preset") or "spec32"
             resume = q("resume")
@@ -4664,20 +4665,29 @@ class Handler(BaseHTTPRequestHandler):
                     graph_plan_raw = q("graph_plan")
                     graph_plan = (json.loads(graph_plan_raw)
                                   if graph_plan_raw not in (None, "") else None)
-                    cfg = build_config(preset, overrides=overrides or None)
-                    if graph_plan is not None:
-                        apply_graph_plan(cfg, graph_plan)
-                        resolve_mixer_plan(cfg)
+                    preset_label = preset if not overrides else None
+                    spec = None
                     s = None
                     if resume:
                         ck = hub.resolve_ckpt(resume)
                         if ck:
                             s = hub.ckpt_run_summary(ck)
-                        if s is None:
-                            s = summarize_config(cfg, preset if not overrides else None)
+                        if s is not None:
+                            spec = runnable_spec_from_config(
+                                s["config"], summary=s)
+                        else:
+                            spec = runnable_spec_from_preset(
+                                preset, overrides=overrides or None,
+                                module_plan=graph_plan,
+                                preset_label=preset_label)
+                            s = spec["summary"]
                             s["resume_unverified"] = True
                     else:
-                        s = summarize_config(cfg, preset if not overrides else None)
+                        spec = runnable_spec_from_preset(
+                            preset, overrides=overrides or None,
+                            module_plan=graph_plan,
+                            preset_label=preset_label)
+                        s = spec["summary"]
                 except (ValueError, KeyError, TypeError) as e:
                     code = 400
                     body = json.dumps({"error": str(e)}).encode()
@@ -4685,8 +4695,7 @@ class Handler(BaseHTTPRequestHandler):
                     code = 400
                     body = json.dumps({"error": f"summary failed: {e}"}).encode()
                 else:
-                    cfg = MoEConfig(**s["config"]) if s and s.get("config") else None
-                    caps = export_capabilities(cfg)
+                    caps = spec["capabilities"]
                     s = s or {}
                     s["export_capabilities"] = caps
                     s["export_problems"] = caps["reasons"]["gguf_qwen2moe"]

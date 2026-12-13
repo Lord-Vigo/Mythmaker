@@ -20,11 +20,11 @@ if str(MODELS_DIR) not in sys.path:
 
 from dataset_artifacts import validate_training_request
 from device_support import device_name, resolve_device
-from graph_plan import GRAPH_PLAN_VERSION, apply_graph_plan, validate_graph_plan
 from moe_gpt import MoEConfig
 from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_KEYS, ARCH_STRINGS, ARCH_ZERO_OK,
                      PRESETS, activation_estimate, build_config,
                      resolve_mixer_plan, summarize_config)
+from runnable_spec import normalize_module_plan
 
 TRAIN_SETTING_KEYS = {
     "preset", "steps", "batch_size", "block_size", "lr", "warmup_steps",
@@ -119,14 +119,7 @@ def normalize_settings(settings: dict) -> dict:
 
 
 def normalize_graph_plan(graph_plan: Any, *, n_layer: int) -> dict | None:
-    if graph_plan is None:
-        return None
-    if isinstance(graph_plan, str):
-        graph_plan = json.loads(graph_plan)
-    if graph_plan is None:
-        raise ValueError("graph_plan must be an object")
-    layers = validate_graph_plan(graph_plan, n_layer, GRAPH_PLAN_VERSION)
-    return {"version": GRAPH_PLAN_VERSION, "layers": layers}
+    return normalize_module_plan(graph_plan, n_layer=n_layer)
 
 
 def resolve_run_device(device_mode: str) -> tuple[str, str]:
