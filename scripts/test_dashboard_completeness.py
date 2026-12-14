@@ -69,8 +69,18 @@ def main():
     assert 'run_protocol.write_control' in dashboard_source
     assert "avail = self._vram_gib()" in dashboard_source
     assert 'let bpDirty = false;' in page
+    assert 'let BP_QT = null;' in page
     assert 'el("bp_json").addEventListener("input", () => { bpDirty = true; });' in page
     assert "if (bpDirty || !BP) bpGraphLoad();" in page
+    assert "function bpQuickSubset()" in page
+    assert "function bpApplyQuickTuning(projection)" in page
+    assert "function scheduleQuickTuningSync()" in page
+    assert 'action: "apply-form"' in page
+    assert 'rebase: presetChanged ? "collapse" : "keep"' in page
+    assert 'if (out.quick_tuning && (body || {}).action !== "apply-form")' in page
+    assert "From Quick Tuning (regenerate)" in page
+    assert "apply_quick_tuning(" in dashboard_source
+    assert "project_quick_tuning(" in dashboard_source
     assert "addEventListener(\"pointerdown\", ev => bpStartDrag(node.id, ev));" in page
     assert "addEventListener(\"pointermove\", ev => bpMoveDrag(ev));" in page
     assert "addEventListener(\"pointerup\", ev => bpEndDrag(ev, true));" in page
