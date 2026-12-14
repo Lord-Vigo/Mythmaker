@@ -67,7 +67,10 @@ from dataset_artifacts import (check_bin_ids as check_dataset_bin_ids,
                                validate_dataset_for_training,
                                validate_resume_compatibility)
 from run_launch import resolve_run_device
-from runnable_spec import apply_module_plan
+from runnable_spec import (CHECKPOINT_METADATA_KEY, apply_module_plan,
+                           checkpoint_metadata_from_spec,
+                           checkpoint_resume_errors, runnable_spec_from_config)
+import component_runtime
 from run_protocol import atomic_write_json, clear_control, read_control, write_status
 from moe_gpt import (DENSE_TARGETS, MAMBA_COMBINES, MAMBA_NORMS, MIXER_TYPES,
                      MODEL_FAMILIES, POSITION_TYPES, AdamBF16States,
@@ -83,6 +86,27 @@ from presets import PRESETS, build_config
 CHECKPOINT_DIR = SCRIPTS_DIR.parent / "models" / "checkpoints"
 METRICS_SCHEMA = 3
 CHECKPOINT_SCHEMA_VERSION = 1
+
+
+def checkpoint_payload(*, cfg: MoEConfig, spec: dict | None, model, optimizer,
+                       step: int, losses: list[float]) -> dict:
+    """Checkpoint payload with the additive resolved runtime metadata.
+
+    The metadata records the resolved Module/component plan, compiler versions
+    and fingerprint so a future resume can refuse silently-wrong runtimes.
+    Legacy checkpoints simply lack the key and keep loading.
+    """
+    payload = {
+        "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
+        "model_state": model.state_dict(),
+        "config": vars(cfg),
+        "optimizer_state": optimizer.state_dict(),
+        "step": step,
+        "losses": losses,
+    }
+    if spec is not None:
+        payload[CHECKPOINT_METADATA_KEY] = checkpoint_metadata_from_spec(spec)
+    return payload
 
 
 def seed_chart_history(run_dir: Path, resume: str | None,
@@ -526,6 +550,9 @@ def main():
         if ckpt_schema > CHECKPOINT_SCHEMA_VERSION:
             p.error(f"checkpoint schema {ckpt_schema} is newer than "
                     f"supported {CHECKPOINT_SCHEMA_VERSION}")
+        resume_errors = checkpoint_resume_errors(ckpt)
+        if resume_errors:
+            p.error("; ".join(resume_errors))
         base = MoEConfig(**ckpt["config"])
         base_d = asdict(base)
         # extension overrides win; everything else comes from the checkpoint
@@ -593,6 +620,17 @@ def main():
     cfg.capture_routing = args.telemetry_detail != "off"
     cfg.capture_attention = args.telemetry_detail == "full"
     cfg.attn_capture_tokens = max(1, args.telemetry_attn_tokens)
+
+    runtime_metadata = (ckpt or {}).get(CHECKPOINT_METADATA_KEY) or {}
+    try:
+        spec = runnable_spec_from_config(
+            cfg,
+            module_plan=runtime_metadata.get("module_plan"),
+            component_plan=runtime_metadata.get("component_plan"),
+            versions=runtime_metadata.get("versions"),
+        )
+    except (TypeError, ValueError) as e:
+        p.error(f"runnable spec handoff failed: {e}")
 
     # ---- run directory: config snapshot + JSONL metrics for the dashboard ---
     run_name = args.run_name or f"{args.preset}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -673,8 +711,8 @@ def main():
 
     if args.summary_only:
         with torch.device("meta"):  # build without allocating RAM
-            model = MoEGPT(cfg)
-        print(summarize(model))
+            model = component_runtime.build_model_from_spec(spec)
+        print(component_runtime.model_summary(model))
         return
 
     import moe_gpt as _mg
@@ -698,14 +736,14 @@ def main():
                  if cfg.n_big_experts else "")
               + (" | qwen2moe-compatible" if (cfg.rms_norm and cfg.shared_expert_gate
                  and not cfg.attn_out_bias and not cfg.expert_renorm) else ""))
-    model = MoEGPT(cfg).to(device)
+    model = component_runtime.build_model_from_spec(spec).to(device)
     resume_step = 0
     if ckpt is not None:
         resume_step = int(ckpt.get("step", 0))
         model.load_state_dict(ckpt["model_state"])
         ckpt.pop("model_state", None)  # free the fp32 copy before more allocs
         print(f"[init] resumed model weights (step {resume_step})")
-    print(summarize(model))
+    print(component_runtime.model_summary(model))
     model.set_gradient_checkpointing(not args.no_grad_ckpt)
     model.train()
 
@@ -760,14 +798,10 @@ def main():
         CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
         materialize_owned_states(optimizer)
         out = CHECKPOINT_DIR / f"{run_name}.pt"
-        torch.save({
-            "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
-            "model_state": model.state_dict(),
-            "config": vars(cfg),
-            "optimizer_state": optimizer.state_dict(),
-            "step": step,
-            "losses": losses,
-        }, out)
+        torch.save(checkpoint_payload(
+            cfg=cfg, spec=spec, model=model, optimizer=optimizer,
+            step=step, losses=losses,
+        ), out)
         return out
 
     def poll_control(step: int) -> bool:
@@ -814,7 +848,7 @@ def main():
         indices = (None if pool <= 256 else
                    sorted(set(round(i * (pool - 1) / 255) for i in range(256))))
         layers = []
-        for li, blk in enumerate(model.blocks):
+        for li, blk in enumerate(getattr(model, "blocks", [])):
             moe = getattr(blk, "moe", None)
             if moe is None or moe.last_indices is None:
                 continue
@@ -955,7 +989,7 @@ def main():
             if last_grad_norm is not None:
                 frame["grad_norm"] = last_grad_norm
             if cfg.capture_attention and split == "val":
-                for li, blk in enumerate(model.blocks):
+                for li, blk in enumerate(getattr(model, "blocks", [])):
                     attn = getattr(blk.attn, "last_attn", None)
                     if attn is not None:
                         frame["attention"] = [[round(v, 3) for v in row]
