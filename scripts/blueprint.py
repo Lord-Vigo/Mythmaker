@@ -6,6 +6,7 @@ given input and ``COMPILER_VERSION``; the result carries the model config, graph
 plan, summary, export capabilities, and a fingerprint.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -831,8 +832,7 @@ def blueprint_from_preset(name: str, base_preset: str,
     return blueprint
 
 
-def blueprint_from_form(form: dict) -> dict:
-    preset = str(form.get("preset") or "spec32")
+def _form_arch_overrides(form: dict) -> dict:
     core = {}
     for key in ARCH_INPUT_KEYS:
         value = form.get(key)
@@ -846,11 +846,139 @@ def blueprint_from_form(form: dict) -> dict:
             core[key] = str(value)
         else:
             core[key] = int(value)
+    return core
+
+
+def blueprint_from_form(form: dict) -> dict:
+    preset = str(form.get("preset") or "spec32")
+    core = _form_arch_overrides(form)
     training = {}
     if form.get("block_size") not in (None, ""):
         training["block_size"] = int(form["block_size"])
     return blueprint_from_preset(
         str(form.get("name") or f"{preset}-blueprint"), preset, core, training)
+
+
+_QUICK_TUNING_READ_ONLY = frozenset({"name", "id", "compiled"})
+_QUICK_TUNING_WRITE = frozenset(
+    {"preset", "base_preset", "block_size", *ARCH_INPUT_KEYS})
+
+
+def _find_node(blueprint: dict, node_type: str) -> dict | None:
+    return next((node for node in blueprint.get("nodes", [])
+                 if node.get("type") == node_type), None)
+
+
+def _ensure_node(blueprint: dict, node_type: str, node_id: str) -> dict:
+    node = _find_node(blueprint, node_type)
+    if node is not None:
+        return node
+    existing = {raw.get("id") for raw in blueprint.get("nodes", [])}
+    unique = node_id
+    suffix = 2
+    while unique in existing:
+        unique = f"{node_id}-{suffix}"
+        suffix += 1
+    node = {"id": unique, "type": node_type, "config": {}}
+    blueprint.setdefault("nodes", []).append(node)
+    return node
+
+
+def project_quick_tuning(doc: dict) -> dict:
+    """Project the coarse Quick Tuning knob subset from a canonical Blueprint.
+
+    Returns only the preset (document + ``Preset/Base`` node), the ``Core``
+    node's ``ARCH_INPUT_KEYS`` overrides, and ``train_settings.block_size``,
+    plus read-only name/id/compiled metadata. Topology, other nodes, run
+    settings, viewport, and unknown fields are deliberately excluded.
+    """
+    blueprint = normalize_blueprint(copy.deepcopy(doc))
+    core = _find_node(blueprint, "Core")
+    preset_node = _find_node(blueprint, "Preset/Base")
+    preset_config = (preset_node or {}).get("config") or {}
+    projection = {
+        "name": blueprint["name"],
+        "id": blueprint["id"],
+        "base_preset": blueprint["base_preset"],
+        "preset": preset_config.get("preset", blueprint["base_preset"]),
+        "compiled": copy.deepcopy(blueprint.get("compiled") or {}),
+    }
+    core_config = (core or {}).get("config") or {}
+    for key in ARCH_INPUT_KEYS:
+        if key in core_config and core_config[key] not in (None, ""):
+            projection[key] = copy.deepcopy(core_config[key])
+    block_size = (blueprint.get("train_settings") or {}).get("block_size")
+    if block_size not in (None, ""):
+        projection["block_size"] = block_size
+    return projection
+
+
+def apply_quick_tuning(doc: dict, form: dict, *,
+                       rebase: str = "keep") -> dict:
+    """Patch a Quick Tuning form into an open canonical Blueprint.
+
+    Returns ``{blueprint, notices, preset_changed, rebase}``. The input is never
+    mutated: the projected subset is upserted onto a copy of the document while
+    topology, edges, non-subset config, metadata, unknown fields, and other run
+    settings are preserved. The derived ``compiled`` cache is refreshed exactly
+    as the save/load path does. Form keys outside the Quick Tuning subset are
+    ignored and reported in ``notices``.
+
+    ``rebase="keep"`` keeps existing explicit overrides across a preset change;
+    ``rebase="collapse"`` drops overrides (existing or from the form) that equal
+    the new preset's default value.
+    """
+    if rebase not in ("keep", "collapse"):
+        raise ValueError("rebase must be 'keep' or 'collapse'")
+    if not isinstance(form, dict):
+        raise ValueError("quick tuning form must be an object")
+    blueprint = normalize_blueprint(copy.deepcopy(doc))
+    notices = []
+    for key in form:
+        if key in _QUICK_TUNING_WRITE or key in _QUICK_TUNING_READ_ONLY:
+            continue
+        notices.append(f"{key}: outside Quick Tuning subset (ignored)")
+
+    requested = form.get("preset", form.get("base_preset"))
+    if requested in (None, ""):
+        requested = blueprint["base_preset"]
+    requested = str(requested)
+    if requested not in PRESETS:
+        raise ValueError(f"unknown preset: {requested}")
+    old_preset = blueprint["base_preset"]
+    preset_changed = requested != old_preset
+
+    preset_node = _ensure_node(blueprint, "Preset/Base", "preset")
+    preset_node.setdefault("config", {})["preset"] = requested
+    blueprint["base_preset"] = requested
+
+    core = _ensure_node(blueprint, "Core", "core")
+    config = dict(core.get("config") or {})
+    config.update(_form_arch_overrides(form))
+    if rebase == "collapse":
+        defaults = PRESETS[requested]
+        for key in list(config):
+            if (key in ARCH_INPUT_KEYS and key in defaults
+                    and config[key] == defaults[key]):
+                del config[key]
+    core["config"] = config
+
+    if "block_size" in form:
+        settings = dict(blueprint.get("train_settings") or {})
+        value = form["block_size"]
+        if value in (None, ""):
+            settings.pop("block_size", None)
+        else:
+            settings["block_size"] = int(value)
+        blueprint["train_settings"] = settings
+
+    _refresh_compiled(blueprint)
+    return {
+        "blueprint": blueprint,
+        "notices": notices,
+        "preset_changed": preset_changed,
+        "rebase": rebase,
+    }
 
 
 def save_blueprint(blueprint: dict, root: Path | str | None = None) -> Path:
