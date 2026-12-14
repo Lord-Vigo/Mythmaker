@@ -1718,7 +1718,7 @@ Start; the last-used values are remembered.</div>
             <label>Base preset</label><select id="bp_base"></select>
             <label>Saved blueprints</label><select id="bp_list"></select>
             <button id="b_bp_new">New</button>
-            <button id="b_bp_from_quick">From Quick Tuning</button>
+            <button id="b_bp_from_quick" title="Synthesize a new starter Blueprint from the Quick Tuning knob subset">From Quick Tuning (regenerate)</button>
             <button id="b_bp_load">Load</button>
             <button id="b_bp_delete">Delete</button>
           </div>
@@ -3395,6 +3395,12 @@ for (const id of ARCH_IDS) el(id).addEventListener("input", scheduleSummary);
 for (const id of ARCH_STRING_IDS) el(id).addEventListener("change", scheduleSummary);
 for (const id of ["f_rms","f_shexgate","f_attnbias","f_renorm"])
   el(id).addEventListener("change", scheduleSummary);
+for (const id of LIVE_ARCH_IDS.concat(["f_block"])) {
+  el(id).addEventListener("input", () => scheduleQuickTuningSync(false));
+  el(id).addEventListener("change", () => scheduleQuickTuningSync(false));
+}
+for (const id of ["f_preset","f_train_preset"])
+  el(id).addEventListener("change", () => scheduleQuickTuningSync(true));
 for (const id of ["f_model_family","f_mixer_type","f_dense_target"]) {
   el(id).addEventListener("change", () => {
     applyFamilyMixerCoupling();
@@ -3419,11 +3425,13 @@ bindDiag();
 let activeTab = "training";
 let ppTab = false;
 let BP = null;
+let BP_QT = null;
 let bpDirty = false;
 let bpPositions = {};
 let bpCards = {};
 let bpDrag = null;
 let bpRedrawQueued = false;
+let bpQtSyncTimer = null;
 const BP_OP_PORTS = __BP_PORT_REGISTRY__;
 function bpPortNames(ports) {
   return (ports || []).map(p => typeof p === "string" ? p : p.name);
@@ -3886,6 +3894,8 @@ function bpShow(out) {
   ];
   if ((out.errors || []).length) lines.push("errors: " + out.errors.join(" | "));
   if ((out.warnings || []).length) lines.push("warnings: " + out.warnings.join(" | "));
+  if ((out.notices || []).length)
+    lines.push("quick tuning: " + out.notices.join(" | "));
   for (const k of targets) {
     const bad = (caps.reasons || {})[k] || [];
     if (bad.length) lines.push(`${k}: ${bad.join(" | ")}`);
@@ -3904,7 +3914,10 @@ async function bpSend(body) {
       el("bp_json").value = JSON.stringify(BP, null, 2);
       el("bp_name").value = BP.name || el("bp_name").value;
       el("bp_base").value = BP.base_preset || el("bp_base").value;
+      BP_QT = out.quick_tuning || BP_QT;
       bpGraphRender();
+      if (out.quick_tuning && (body || {}).action !== "apply-form")
+        bpApplyQuickTuning(out.quick_tuning);
     }
     bpShow(out);
     bpRefreshList();
@@ -3945,6 +3958,67 @@ function bpQuickForm() {
     if (settings[k] === null || settings[k] === "") delete settings[k];
   }
   return settings;
+}
+function bpQuickSubset() {
+  const form = bpQuickForm();
+  const base = BP_QT || {};
+  const out = {preset: form.preset};
+  const keys = [...ARCH_KEYS, ...ARCH_STRING_KEYS,
+                "rms_norm", "shared_expert_gate", "attn_out_bias",
+                "expert_renorm"];
+  for (const k of keys) {
+    if (form[k] == null) continue;
+    if (base[k] === undefined || String(base[k]) !== String(form[k]))
+      out[k] = form[k];
+  }
+  if (form.block_size != null &&
+      (base.block_size === undefined ||
+       String(base.block_size) !== String(form.block_size)))
+    out.block_size = form.block_size;
+  return out;
+}
+function bpApplyQuickTuning(projection) {
+  BP_QT = projection || null;
+  if (!projection) return;
+  for (const id of ["f_preset", "f_train_preset"]) {
+    const node = el(id);
+    if (node && projection.base_preset) node.value = projection.base_preset;
+  }
+  if (projection.block_size != null && el("f_block"))
+    el("f_block").value = projection.block_size;
+  const applyOverrides = () => {
+    ARCH_IDS.forEach((id, i) => {
+      const k = ARCH_KEYS[i];
+      if (projection[k] != null) setArchValue(id, projection[k]);
+    });
+    ARCH_STRING_IDS.forEach((id, i) => {
+      const k = ARCH_STRING_KEYS[i];
+      if (projection[k] != null) setArchValue(id, projection[k]);
+    });
+    for (const [k, id] of [["rms_norm", "f_rms"],
+                           ["shared_expert_gate", "f_shexgate"],
+                           ["attn_out_bias", "f_attnbias"],
+                           ["expert_renorm", "f_renorm"]]) {
+      if (projection[k] != null) setArchValue(id, projection[k] ? "1" : "0");
+    }
+    refreshArchUI();
+  };
+  applyOverrides();
+  if (projection.base_preset)
+    fetchSummary(true).then(applyOverrides);
+}
+function scheduleQuickTuningSync() {
+  if (!BP) return;
+  clearTimeout(bpQtSyncTimer);
+  bpQtSyncTimer = setTimeout(bpPushQuickTuning, 400);
+}
+async function bpPushQuickTuning() {
+  bpQtSyncTimer = null;
+  if (!BP) return null;
+  const settings = bpQuickSubset();
+  const presetChanged = settings.preset && settings.preset !== BP.base_preset;
+  return bpSend({action: "apply-form", blueprint: BP, settings,
+                 rebase: presetChanged ? "collapse" : "keep"});
 }
 el("b_bp_new").onclick = () => bpSend({action: "new",
   name: el("bp_name").value.trim() || "ssd-blueprint",
@@ -4824,9 +4898,18 @@ class Handler(BaseHTTPRequestHandler):
                        json.dumps({"ok": ok, "action": action, "message": msg}).encode(),
                        "application/json")
         elif self.path.startswith("/blueprint"):
-            from blueprint import (blueprint_from_form, compile_blueprint,
-                                   delete_blueprint, load_blueprint,
-                                   new_blueprint, save_blueprint)
+            from blueprint import (apply_quick_tuning, blueprint_from_form,
+                                   compile_blueprint, delete_blueprint,
+                                   load_blueprint, new_blueprint,
+                                   project_quick_tuning, save_blueprint)
+
+            def with_quick_tuning(out, bp):
+                try:
+                    out["quick_tuning"] = project_quick_tuning(bp)
+                except (ValueError, TypeError, KeyError):
+                    pass
+                return out
+
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(length) or b"{}")
@@ -4836,15 +4919,34 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if action == "compile":
                     out = compile_blueprint(req.get("blueprint") or {})
-                elif action == "from-form":
+                    if req.get("blueprint"):
+                        with_quick_tuning(out, req.get("blueprint"))
+                elif action == "project":
+                    bp = req.get("blueprint") or {}
+                    out = {"ok": True, "quick_tuning": project_quick_tuning(bp)}
+                elif action in ("from-form", "synthesize"):
                     bp = blueprint_from_form(req.get("settings") or {})
                     out = compile_blueprint(bp)
                     out["blueprint"] = bp
+                    with_quick_tuning(out, bp)
+                elif action == "apply-form":
+                    applied = apply_quick_tuning(
+                        req.get("blueprint") or {},
+                        req.get("settings") or {},
+                        rebase=req.get("rebase") or "keep",
+                    )
+                    bp = applied["blueprint"]
+                    out = compile_blueprint(bp)
+                    out["blueprint"] = bp
+                    out["notices"] = applied["notices"]
+                    out["preset_changed"] = applied["preset_changed"]
+                    with_quick_tuning(out, bp)
                 elif action == "new":
                     bp = new_blueprint(req.get("name") or "ssd-blueprint",
                                        req.get("preset") or "spec32")
                     out = compile_blueprint(bp)
                     out["blueprint"] = bp
+                    with_quick_tuning(out, bp)
                 elif action == "save":
                     path = save_blueprint(req.get("blueprint") or {})
                     out = {"ok": True, "path": str(path),
@@ -4853,6 +4955,7 @@ class Handler(BaseHTTPRequestHandler):
                     bp = load_blueprint(req.get("name") or "")
                     out = {"ok": True, "blueprint": bp,
                            "message": f"loaded {bp['name']}"}
+                    with_quick_tuning(out, bp)
                 elif action == "delete":
                     ok = delete_blueprint(req.get("name") or "")
                     out = {"ok": ok,
