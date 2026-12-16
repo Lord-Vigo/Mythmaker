@@ -69,7 +69,8 @@ from dataset_artifacts import (check_bin_ids as check_dataset_bin_ids,
 from run_launch import resolve_run_device
 from runnable_spec import (CHECKPOINT_METADATA_KEY, apply_module_plan,
                            checkpoint_metadata_from_spec,
-                           checkpoint_resume_errors, runnable_spec_from_config)
+                           checkpoint_resume_errors, normalize_training_plan,
+                           runnable_spec_from_config)
 import component_runtime
 from run_protocol import atomic_write_json, clear_control, read_control, write_status
 from moe_gpt import (DENSE_TARGETS, MAMBA_COMBINES, MAMBA_NORMS, MIXER_TYPES,
@@ -107,6 +108,29 @@ def checkpoint_payload(*, cfg: MoEConfig, spec: dict | None, model, optimizer,
     if spec is not None:
         payload[CHECKPOINT_METADATA_KEY] = checkpoint_metadata_from_spec(spec)
     return payload
+
+
+def compute_total_loss(*, spec: dict | None, ce, aux, z, sticky, anchor, prerouter,
+                       aux_coef: float, z_coef: float, sticky_coef: float,
+                       anchor_coef: float, prerouter_coef: float):
+    """Apply the resolved training plan's total-loss binding.
+
+    Config-driven coeffs remain the source unless the plan pins explicit numeric
+    coefficients. Absent phase-b plan preserves legacy behavior.
+    """
+    plan = normalize_training_plan((spec or {}).get("training_plan"))
+    terms = ((plan.get("total_loss") or {}).get("terms") or {})
+    def coef(name, default):
+        term = terms.get(name) or {}
+        if isinstance(term.get("coef"), (int, float)):
+            return float(term["coef"])
+        return float(default)
+    return (ce
+            + coef("aux", aux_coef) * aux
+            + coef("z", z_coef) * z
+            + coef("sticky", sticky_coef) * sticky
+            + coef("anchor", anchor_coef) * anchor
+            + coef("prerouter", prerouter_coef) * prerouter)
 
 
 def seed_chart_history(run_dir: Path, resume: str | None,
@@ -1102,9 +1126,12 @@ def main():
         with autocast_ctx or contextlib.nullcontext():
             ce_loss, aux_loss, z_loss, sticky_loss, anchor_loss, pr_loss = \
                 model(x, y)
-            loss = (ce_loss + aux_coef * aux_loss + z_coef * z_loss
-                    + sticky_coef * sticky_loss + anchor_coef * anchor_loss
-                    + prerouter_coef * pr_loss)
+            loss = compute_total_loss(spec=spec, ce=ce_loss, aux=aux_loss, z=z_loss,
+                                      sticky=sticky_loss, anchor=anchor_loss,
+                                      prerouter=pr_loss, aux_coef=aux_coef,
+                                      z_coef=z_coef, sticky_coef=sticky_coef,
+                                      anchor_coef=anchor_coef,
+                                      prerouter_coef=prerouter_coef)
         if scaler is not None:
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)

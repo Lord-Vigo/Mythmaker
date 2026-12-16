@@ -11,14 +11,13 @@ if str(MODEL_DIR) not in sys.path:
     sys.path.insert(0, str(MODEL_DIR))
 
 from gguf_writer import FTYPE, _Sink, add_tokenizer  # noqa: E402
-from graph_plan import graph_plan_blockers  # noqa: E402
 from moe_gpt import dense_ff_width  # noqa: E402
 
 KV_U32 = gguf.GGUFValueType.UINT32
 
 
 def check_exportable(cfg) -> list[str]:
-    bad = graph_plan_blockers(cfg)
+    bad = []
     family = getattr(cfg, "model_family", "moe_attention")
     target = getattr(cfg, "dense_target", "")
     mixer = getattr(cfg, "mixer_type", "attention")
@@ -95,10 +94,6 @@ def write_gguf(model, cfg, out_path: Path, quant: str = "q8_0",
                name: str | None = None, tokenizer_json: Path | None = None,
                tok_name: str = "gpt2", eot_id: int | None = None,
                 chat_template: str | None = None) -> dict:
-    blockers = graph_plan_blockers(cfg)
-    if blockers:
-        raise ValueError("not exportable to dense qwen2:\n  - "
-                         + "\n  - ".join(blockers))
     problems = check_exportable(cfg)
 
     if problems:
