@@ -47,13 +47,29 @@ def _resolve_cfg(cfg, spec):
     return cfg
 
 
-def _blockers(cfg, spec):
+def _spec_or_none(spec, cfg):
     if spec is not None:
-        return list(spec.get("blockers") or [])
-    if cfg is not None:
-        from runnable_spec import blockers_for_config
-        return blockers_for_config(cfg)
-    return []
+        return spec
+    if cfg is None:
+        return None
+    from runnable_spec import runnable_spec_from_config
+    return runnable_spec_from_config(cfg)
+
+
+def _contract_blockers(target_id, spec):
+    if target_id == "checkpoint_pt":
+        return []
+    from runnable_spec import export_contract
+    contract = export_contract(target_id)
+    reasons = []
+    cfg = (spec or {}).get("config") or {}
+    authored_graph = cfg.get("graph_plan") is not None
+    component_plan = (spec or {}).get("component_plan")
+    if authored_graph and not contract.get("supports_graph_module_plan", False):
+        reasons.append(f"{contract.get('label', target_id)} export is checkpoint-only for graph-defined module plans")
+    if component_plan is not None and not contract.get("supports_component_plan", False):
+        reasons.append(f"{contract.get('label', target_id)} export is checkpoint-only for graph-defined component plans")
+    return reasons
 
 
 def check_target(target_id, cfg=None, *, spec=None):
@@ -61,10 +77,17 @@ def check_target(target_id, cfg=None, *, spec=None):
         raise ValueError(f"unknown export target: {target_id!r}")
     if target_id == "checkpoint_pt":
         return []
+    spec = _spec_or_none(spec, cfg)
     cfg = _resolve_cfg(cfg, spec)
-    blockers = _blockers(cfg, spec)
+    # Eligibility is decided from lowered plan/spec before writer dispatch.
+    blockers = list((spec or {}).get("blockers") or [])
+    blockers.extend(_contract_blockers(target_id, spec))
     if blockers:
+        # Keep target-specific contract reasons too when no structural blocker? no: blockers are authoritative.
+        # But compile errors are in blockers; still include target checks only when no blockers.
         return blockers
+    if cfg is None:
+        return ["missing resolved model config"]
     if target_id == "gguf_qwen2moe":
         from gguf_writer import check_exportable
         return check_exportable(cfg)
@@ -104,8 +127,13 @@ def writer_for(target_id):
 
 def capabilities(cfg=None, errors=None, *, spec=None):
     errors = list(errors or [])
-    cfg = _resolve_cfg(cfg, spec)
-    ok = not errors
+    if spec is None and cfg is not None:
+        from runnable_spec import runnable_spec_from_config
+        spec = runnable_spec_from_config(cfg, errors=errors)
+        cfg = _resolve_cfg(cfg, spec)
+    else:
+        cfg = _resolve_cfg(cfg, spec)
+    ok = not errors and not list((spec or {}).get("blockers") or [])
     compile_reason = ("blueprint has compile errors; fix errors before export"
                       if errors else None)
     reasons = {}
@@ -114,15 +142,17 @@ def capabilities(cfg=None, errors=None, *, spec=None):
             reasons[target] = []
             continue
         target_reasons = [compile_reason] if compile_reason else []
-        if cfg is not None:
+        if cfg is not None or spec is not None:
             target_reasons.extend(check_target(target, cfg, spec=spec))
+        elif not compile_reason:
+            target_reasons.append("missing resolved model config")
         reasons[target] = target_reasons
     caps = {
         "trainable": ok,
         "resume_compatible": ok,
-        "checkpoint_pt": ok,
+        "checkpoint_pt": True if (cfg is not None or spec is not None) else ok,
     }
     for target in TARGET_IDS:
-        caps[target] = ok and not reasons[target]
+        caps[target] = (not compile_reason) and not reasons[target]
     caps["reasons"] = reasons
     return caps
