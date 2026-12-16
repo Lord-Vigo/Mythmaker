@@ -557,7 +557,7 @@ RUNNERS = {
 class ComponentRuntime(nn.Module):
     """Executes a component plan as a fixed, deterministic forward graph."""
 
-    def __init__(self, spec: dict):
+    def __init__(self, spec: dict, *, init_weights: bool = True):
         super().__init__()
         if not spec.get("component_plan"):
             raise ValueError("ComponentRuntime requires a component plan")
@@ -587,11 +587,19 @@ class ComponentRuntime(nn.Module):
             module = factory(self, entry, self.cfg) if factory else None
             if module is not None:
                 self.component_modules[key] = module
-        self._tie_weights()
+        self._init_policy = (spec or {}).get("init_policy") or {}
+        if init_weights:
+            self._apply_init_policy()
         self._order = self._topological_order()
 
+    def _apply_init_policy(self):
+        # Init/tie policy is lowered into the Runnable Spec and applied on fresh
+        # build only (resume/export load state_dict instead).
+        self._tie_weights()
+
     def _tie_weights(self):
-        if not self.cfg.tie_weights:
+        tie = self._init_policy.get("tie_weights", self.cfg.tie_weights)
+        if not tie:
             return
         embedding = next(
             (entry for entry in self.plan["components"] if entry["op"] == "Embedding"),
