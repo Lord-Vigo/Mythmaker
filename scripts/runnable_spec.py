@@ -13,6 +13,7 @@ changes blueprint compilation semantics or the fingerprint input.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import sys
@@ -48,8 +49,14 @@ def _compiler_versions() -> dict:
     }
 
 
-def _resolved_fingerprint(config, module_plan, versions) -> str:
-    return _digest({**versions, "config": config, "module_plan": module_plan})
+def _resolved_fingerprint(config, module_plan, versions,
+                          component_plan=None) -> str:
+    return _digest({
+        **versions,
+        "config": config,
+        "module_plan": module_plan,
+        "component_plan": component_plan,
+    })
 
 
 def _canonical_module_plan(plan) -> dict:
@@ -173,7 +180,7 @@ def build_runnable_spec(*, config=None, summary=None, module_plan=None,
         blockers = list(errors)
     if fingerprint is None and config is not None:
         fingerprint = _resolved_fingerprint(config, module_plan,
-                                            resolved_versions)
+                                            resolved_versions, component_plan)
     spec = {
         "version": RUNNABLE_SPEC_VERSION,
         "versions": resolved_versions,
@@ -242,11 +249,13 @@ def normalize_runnable_spec(data, *, summary=None, module_plan=None,
 
 def _spec_from_cfg(cfg: MoEConfig, *, summary=None, preset=None,
                    ir_version=None, capabilities=None, fingerprint=None,
-                   errors=None, warnings=None) -> dict:
+                   errors=None, warnings=None, module_plan=None,
+                   component_plan=None, versions=None) -> dict:
     errors = list(errors or [])
     if summary is None:
         summary = presets.summarize_config(cfg, preset)
-    module_plan = module_plan_from_config(cfg, summary=summary)
+    if module_plan is None:
+        module_plan = module_plan_from_config(cfg, summary=summary)
     if capabilities is None:
         from exporters.registry import capabilities as export_capabilities
 
@@ -262,20 +271,29 @@ def _spec_from_cfg(cfg: MoEConfig, *, summary=None, preset=None,
         errors=errors,
         warnings=warnings,
         ir_version=ir_version,
+        component_plan=component_plan,
+        versions=versions,
     )
 
 
 def runnable_spec_from_config(config, *, summary=None, preset=None,
                               ir_version=None, capabilities=None,
                               fingerprint=None, errors=None,
-                              warnings=None) -> dict:
-    """Build a Runnable Spec from a resolved model config dict or ``MoEConfig``."""
+                              warnings=None, module_plan=None,
+                              component_plan=None, versions=None) -> dict:
+    """Build a Runnable Spec from a resolved model config dict or ``MoEConfig``.
+
+    ``module_plan``/``component_plan``/``versions`` are additive overrides used
+    when rehydrating a checkpoint whose resolved plan is stored in its
+    metadata; when omitted the spec is derived from ``cfg`` as before.
+    """
     cfg = config if isinstance(config, MoEConfig) else MoEConfig(**config)
     resolve_mixer_plan(cfg)
     return _spec_from_cfg(cfg, summary=summary, preset=preset,
                           ir_version=ir_version, capabilities=capabilities,
                           fingerprint=fingerprint, errors=errors,
-                          warnings=warnings)
+                          warnings=warnings, module_plan=module_plan,
+                          component_plan=component_plan, versions=versions)
 
 
 def runnable_spec_from_preset(preset: str, *, overrides=None,
@@ -315,3 +333,104 @@ def runnable_spec_from_blueprint(data) -> dict:
 
     result = blueprint_module.compile_blueprint(data)
     return result["compiled"]["runnable_spec"]
+
+
+CHECKPOINT_METADATA_KEY = "runtime_metadata"
+
+
+def checkpoint_fingerprint(spec: dict) -> str:
+    """Fingerprint the resolved runtime inputs stored in a checkpoint."""
+    return _resolved_fingerprint(
+        spec.get("config"),
+        spec.get("module_plan"),
+        dict(spec.get("versions") or {}),
+        spec.get("component_plan"),
+    )
+
+
+def checkpoint_metadata_from_spec(spec: dict) -> dict:
+    """Build the additive, primitive-only metadata stored with a checkpoint."""
+    return {
+        "module_plan": copy.deepcopy(spec.get("module_plan")),
+        "component_plan": copy.deepcopy(spec.get("component_plan")),
+        "versions": dict(spec.get("versions") or {}),
+        "fingerprint": checkpoint_fingerprint(spec),
+    }
+
+
+def _checkpoint_spec(ckpt: dict) -> dict:
+    metadata = ckpt.get(CHECKPOINT_METADATA_KEY) or {}
+    return runnable_spec_from_config(
+        ckpt["config"],
+        module_plan=metadata.get("module_plan"),
+        component_plan=metadata.get("component_plan"),
+    )
+
+
+def checkpoint_compat_errors(metadata, spec: dict, *,
+                             action: str = "resume") -> list[str]:
+    """Return refusal errors for a checkpoint's resolved runtime metadata."""
+    if not metadata:
+        return []
+    errors: list[str] = []
+    stored_versions = dict(metadata.get("versions") or {})
+    current_versions = dict(spec.get("versions") or {})
+    if stored_versions and stored_versions != current_versions:
+        errors.append(
+            f"{action} refused: checkpoint versions {stored_versions} do not "
+            f"match current {current_versions}"
+        )
+    stored_fingerprint = metadata.get("fingerprint")
+    if stored_fingerprint is not None and stored_fingerprint != checkpoint_fingerprint(spec):
+        errors.append(
+            f"{action} refused: checkpoint fingerprint "
+            f"{stored_fingerprint!r} does not match resolved "
+            f"{checkpoint_fingerprint(spec)!r}"
+        )
+    if metadata.get("module_plan") != spec.get("module_plan"):
+        errors.append(
+            f"{action} refused: checkpoint module plan does not match "
+            "the resolved plan"
+        )
+    if metadata.get("component_plan") != spec.get("component_plan"):
+        errors.append(
+            f"{action} refused: checkpoint component plan does not match "
+            "the resolved plan"
+        )
+    return errors
+
+
+def checkpoint_resume_errors(ckpt: dict) -> list[str]:
+    """Refusal errors for resuming training from ``ckpt`` (empty = allowed)."""
+    metadata = (ckpt or {}).get(CHECKPOINT_METADATA_KEY)
+    if not metadata:
+        return []
+    try:
+        spec = _checkpoint_spec(ckpt)
+    except (KeyError, TypeError, ValueError) as exc:
+        return [f"resume refused: checkpoint runtime plan is unresolvable: {exc}"]
+    return checkpoint_compat_errors(metadata, spec, action="resume")
+
+
+def checkpoint_export_errors(ckpt: dict) -> list[str]:
+    """Refusal errors for exporting ``ckpt`` (empty = allowed)."""
+    metadata = (ckpt or {}).get(CHECKPOINT_METADATA_KEY)
+    if not metadata:
+        return []
+    try:
+        spec = _checkpoint_spec(ckpt)
+    except (KeyError, TypeError, ValueError) as exc:
+        return [f"export refused: checkpoint runtime plan is unresolvable: {exc}"]
+    if metadata.get("component_plan") is not None:
+        return [
+            "export refused: graph-defined forward models are checkpoint-only; "
+            "this checkpoint cannot be exported by this target"
+        ]
+    return checkpoint_compat_errors(metadata, spec, action="export")
+
+
+def require_checkpoint_compatible(ckpt: dict, *, action: str = "resume") -> None:
+    errors = (checkpoint_export_errors(ckpt) if action == "export"
+              else checkpoint_resume_errors(ckpt))
+    if errors:
+        raise ValueError("; ".join(errors))
