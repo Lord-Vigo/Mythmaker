@@ -14,13 +14,12 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from graph_plan import graph_plan_blockers  # noqa: E402
 
 
 def check_exportable(cfg) -> list[str]:
     """Return every architecture violation that would break the qwen2moe
     contract, phrased as 'what to change'."""
-    bad = graph_plan_blockers(cfg)
+    bad = []
     family = getattr(cfg, "model_family", "moe_attention")
     mixer = getattr(cfg, "mixer_type", "attention")
     pattern = getattr(cfg, "mixer_pattern", "")

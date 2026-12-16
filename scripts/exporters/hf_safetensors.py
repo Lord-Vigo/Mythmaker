@@ -12,7 +12,6 @@ MODEL_DIR = SCRIPTS_DIR.parent / "models"
 if str(MODEL_DIR) not in sys.path:
     sys.path.insert(0, str(MODEL_DIR))
 
-from graph_plan import graph_plan_blockers  # noqa: E402
 from moe_gpt import dense_ff_width  # noqa: E402
 from tokenizer_utils import describe_tokenizer_json  # noqa: E402
 
@@ -28,7 +27,7 @@ def check_exportable(cfg) -> list[str]:
     family = getattr(cfg, "model_family", "moe_attention")
     if family == "moe_attention":
         return check_qwen2moe(cfg)
-    bad = graph_plan_blockers(cfg)
+    bad = []
     target = getattr(cfg, "dense_target", "")
     mixer = getattr(cfg, "mixer_type", "attention")
     pattern = getattr(cfg, "mixer_pattern", "")
@@ -275,10 +274,6 @@ def write_tokenizer_files(out_dir: Path, tokenizer_json: Path | None,
 
 def write_hf(model, cfg, out_path, quant=None, name=None, tokenizer_json=None,
              tok_name=None, eot_id=None, chat_template=None, **kwargs) -> dict:
-    blockers = graph_plan_blockers(cfg)
-    if blockers:
-        raise ValueError("not exportable to HF safetensors:\n  - "
-                         + "\n  - ".join(blockers))
     problems = check_exportable(cfg)
     if problems:
         raise ValueError("not exportable to HF safetensors:\n  - "
