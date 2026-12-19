@@ -8,11 +8,13 @@ import dashboard
 PAGE = dashboard.PAGE
 
 
-def test_v2_toggle_default_off_local_storage():
+def test_v2_toggle_default_on_with_local_rollback():
     assert 'const BP_V2_KEY = "blueprint_editor_v2";' in PAGE
-    assert "localStorage.getItem(BP_V2_KEY) === \"1\"" in PAGE
+    # default-on when unset; explicit "0" rolls back to legacy
+    assert 'localStorage.getItem(BP_V2_KEY) !== "0"' in PAGE
     assert 'id="bp_v2_toggle"' in PAGE
-    assert "Blueprint editor v2" in PAGE
+    assert "default on" in PAGE.lower() or "default-on" in PAGE.lower()
+    assert "rollback" in PAGE.lower() or "legacy editor" in PAGE.lower()
 
 
 def test_v2_three_region_layout_and_panels():

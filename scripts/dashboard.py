@@ -1710,7 +1710,7 @@ Start; the last-used values are remembered.</div>
     </div>
   </div>
   <div id="create_blueprint" style="display:none">
-    <label class="bp-v2-toggle"><input type="checkbox" id="bp_v2_toggle">Blueprint editor v2 (local canvas UX, default off)</label>
+    <label class="bp-v2-toggle"><input type="checkbox" id="bp_v2_toggle">Blueprint editor v2 (default on; uncheck for legacy editor rollback)</label>
     <div id="bp_v2_shell" class="bp-v2-shell" style="display:none">
       <div class="bp-v2-panel" id="bp_v2_palette" data-region="palette">
         <h3>Palette <button id="bp_v2_palette_toggle" type="button" title="Collapse palette">Hide</button></h3>
@@ -3995,7 +3995,7 @@ function bpV2AllOps() {
   return rest.length ? BP_V2_GROUPS.concat([{name:"Other", ops: rest}]) : BP_V2_GROUPS;
 }
 function bpV2ReadEnabled() {
-  try { return localStorage.getItem(BP_V2_KEY) === "1"; } catch (e) { return false; }
+  try { return localStorage.getItem(BP_V2_KEY) !== "0"; } catch (e) { return true; }
 }
 function bpV2WriteEnabled(v) {
   try { localStorage.setItem(BP_V2_KEY, v ? "1" : "0"); } catch (e) {}
