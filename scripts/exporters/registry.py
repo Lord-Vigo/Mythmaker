@@ -79,12 +79,9 @@ def check_target(target_id, cfg=None, *, spec=None):
         return []
     spec = _spec_or_none(spec, cfg)
     cfg = _resolve_cfg(cfg, spec)
-    # Eligibility is decided from lowered plan/spec before writer dispatch.
     blockers = list((spec or {}).get("blockers") or [])
     blockers.extend(_contract_blockers(target_id, spec))
     if blockers:
-        # Keep target-specific contract reasons too when no structural blocker? no: blockers are authoritative.
-        # But compile errors are in blockers; still include target checks only when no blockers.
         return blockers
     if cfg is None:
         return ["missing resolved model config"]

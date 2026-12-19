@@ -593,8 +593,6 @@ class ComponentRuntime(nn.Module):
         self._order = self._topological_order()
 
     def _apply_init_policy(self):
-        # Init/tie policy is lowered into the Runnable Spec and applied on fresh
-        # build only (resume/export load state_dict instead).
         self._tie_weights()
 
     def _tie_weights(self):
