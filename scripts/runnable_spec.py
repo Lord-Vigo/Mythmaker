@@ -53,8 +53,6 @@ def _compiler_versions() -> dict:
 
 def _resolved_fingerprint(config, module_plan, versions,
                           component_plan=None) -> str:
-    # Fingerprint stays scoped to resolved model identity (config/module/component/versions)
-    # for parity/backward-compat; training/init are additive spec/metadata fields.
     return _digest({
         **versions,
         "config": config,
@@ -140,8 +138,6 @@ def effective_layout_from_summary(summary: dict | None,
     return layout
 
 def default_training_plan() -> dict:
-    # Deterministic phase-b lowering: training semantics are explicit but
-    # optimizer/schedule/data remain config-driven (not graph nodes).
     return {
         "version": TRAINING_PLAN_VERSION,
         "phase": "b",
@@ -174,7 +170,6 @@ def normalize_training_plan(plan=None) -> dict:
     if not isinstance(plan, dict):
         raise ValueError("training_plan must be an object")
     out = default_training_plan()
-    # shallow merge for known top-level keys; unknown keys preserved additively
     for key, value in plan.items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
             merged = dict(out[key])
@@ -204,7 +199,6 @@ def default_init_policy(cfg: MoEConfig | None = None) -> dict:
         _init_module_entry("norms", "norm", per_layer=True),
         _init_module_entry("router", "router", per_layer=True, conditional="moe"),
     ]
-    # remove None tied_to for untied case to keep it explicit
     for m in modules:
         if m.get("tied_to") is None:
             m.pop("tied_to", None)
@@ -223,7 +217,6 @@ def normalize_init_policy(policy=None, *, cfg: MoEConfig | None = None) -> dict:
     if not isinstance(policy, dict):
         raise ValueError("init_policy must be an object")
     out = default_init_policy(cfg)
-    # preserve explicit fields; deep-merge modules by replacement when provided
     for k, v in policy.items():
         if k == "modules" and isinstance(v, list):
             out["modules"] = copy.deepcopy(v)
@@ -239,9 +232,6 @@ def normalize_init_policy(policy=None, *, cfg: MoEConfig | None = None) -> dict:
 
 
 def export_contract(target_id: str) -> dict:
-    # Per-target lowering/export contract metadata. Eligibility is decided from
-    # lowered Runnable Spec (module_plan/config) against this contract before
-    # writer dispatch. Writers must not gate on graph plans.
     from exporters.registry import target_label
     contracts = {
         "gguf_qwen2moe": {
@@ -288,9 +278,6 @@ def export_contract(target_id: str) -> dict:
 
 
 def blockers_for_config(cfg: MoEConfig | None, errors=None) -> list[str]:
-    # Export eligibility is per-target (see export_contracts); top-level blockers
-    # remain compile/runtime errors only. Graph-defined plans are represented as
-    # per-target export blockers while checkpoint_pt stays available.
     blockers = []
     blockers.extend(errors or [])
     return blockers
@@ -536,7 +523,6 @@ def checkpoint_metadata_from_spec(spec: dict) -> dict:
         "versions": dict(spec.get("versions") or {}),
         "fingerprint": checkpoint_fingerprint(spec),
     }
-    # Additive phase-b/init metadata (no schema break; old loaders ignore).
     if spec.get("training_plan") is not None:
         meta["training_plan"] = copy.deepcopy(spec.get("training_plan"))
     if spec.get("init_policy") is not None:
@@ -546,9 +532,6 @@ def checkpoint_metadata_from_spec(spec: dict) -> dict:
 
 def _checkpoint_spec(ckpt: dict) -> dict:
     metadata = ckpt.get(CHECKPOINT_METADATA_KEY) or {}
-    # Reconstruct resolved spec for stored plan identity. Versions intentionally
-    # default to current compiler versions so stored-vs-current version drift is
-    # detected by compat checks; training/init metadata are compared additively.
     return runnable_spec_from_config(
         ckpt["config"],
         module_plan=metadata.get("module_plan"),
@@ -588,7 +571,6 @@ def checkpoint_compat_errors(metadata, spec: dict, *,
             f"{action} refused: checkpoint component plan does not match "
             "the resolved plan"
         )
-    # Additive fields: refuse only when both sides specify and differ.
     for key in ("training_plan", "init_policy"):
         stored = metadata.get(key)
         current = spec.get(key)
@@ -623,8 +605,6 @@ def checkpoint_export_errors(ckpt: dict) -> list[str]:
             "export refused: graph-defined forward models are checkpoint-only; "
             "this checkpoint cannot be exported by this target"
         ]
-    # Only authored graph plans block export; the canonical module plan is
-    # always present for resolved models.
     cfg = (ckpt or {}).get("config") or {}
     if cfg.get("graph_plan") is not None:
         return [
