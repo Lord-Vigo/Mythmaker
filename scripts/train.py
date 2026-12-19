@@ -66,8 +66,12 @@ from dataset_artifacts import (check_bin_ids as check_dataset_bin_ids,
                                read_dict as read_json_dict,
                                validate_dataset_for_training,
                                validate_resume_compatibility)
-from graph_plan import apply_graph_plan
-from run_launch import normalize_graph_plan, resolve_run_device
+from run_launch import resolve_run_device
+from runnable_spec import (CHECKPOINT_METADATA_KEY, apply_module_plan,
+                           checkpoint_metadata_from_spec,
+                           checkpoint_resume_errors, normalize_training_plan,
+                           runnable_spec_from_config)
+import component_runtime
 from run_protocol import atomic_write_json, clear_control, read_control, write_status
 from moe_gpt import (DENSE_TARGETS, MAMBA_COMBINES, MAMBA_NORMS, MIXER_TYPES,
                      MODEL_FAMILIES, POSITION_TYPES, AdamBF16States,
@@ -83,6 +87,50 @@ from presets import PRESETS, build_config
 CHECKPOINT_DIR = SCRIPTS_DIR.parent / "models" / "checkpoints"
 METRICS_SCHEMA = 3
 CHECKPOINT_SCHEMA_VERSION = 1
+
+
+def checkpoint_payload(*, cfg: MoEConfig, spec: dict | None, model, optimizer,
+                       step: int, losses: list[float]) -> dict:
+    """Checkpoint payload with the additive resolved runtime metadata.
+
+    The metadata records the resolved Module/component plan, compiler versions
+    and fingerprint so a future resume can refuse silently-wrong runtimes.
+    Legacy checkpoints simply lack the key and keep loading.
+    """
+    payload = {
+        "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
+        "model_state": model.state_dict(),
+        "config": vars(cfg),
+        "optimizer_state": optimizer.state_dict(),
+        "step": step,
+        "losses": losses,
+    }
+    if spec is not None:
+        payload[CHECKPOINT_METADATA_KEY] = checkpoint_metadata_from_spec(spec)
+    return payload
+
+
+def compute_total_loss(*, spec: dict | None, ce, aux, z, sticky, anchor, prerouter,
+                       aux_coef: float, z_coef: float, sticky_coef: float,
+                       anchor_coef: float, prerouter_coef: float):
+    """Apply the resolved training plan's total-loss binding.
+
+    Config-driven coeffs remain the source unless the plan pins explicit numeric
+    coefficients. Absent phase-b plan preserves legacy behavior.
+    """
+    plan = normalize_training_plan((spec or {}).get("training_plan"))
+    terms = ((plan.get("total_loss") or {}).get("terms") or {})
+    def coef(name, default):
+        term = terms.get(name) or {}
+        if isinstance(term.get("coef"), (int, float)):
+            return float(term["coef"])
+        return float(default)
+    return (ce
+            + coef("aux", aux_coef) * aux
+            + coef("z", z_coef) * z
+            + coef("sticky", sticky_coef) * sticky
+            + coef("anchor", anchor_coef) * anchor
+            + coef("prerouter", prerouter_coef) * prerouter)
 
 
 def seed_chart_history(run_dir: Path, resume: str | None,
@@ -494,8 +542,7 @@ def main():
         p.error(f"model vocab {cfg.vocab_size} does not match dataset meta vocab {meta_vs}")
     if args.graph_plan is not None:
         try:
-            graph_plan = normalize_graph_plan(args.graph_plan, n_layer=cfg.n_layer)
-            apply_graph_plan(cfg, graph_plan)
+            apply_module_plan(cfg, args.graph_plan)
         except (TypeError, ValueError) as e:
             p.error(f"--graph-plan invalid: {e}")
     z_coef = args.z_loss_coef if args.z_loss_coef is not None else cfg.z_loss_coef
@@ -527,6 +574,9 @@ def main():
         if ckpt_schema > CHECKPOINT_SCHEMA_VERSION:
             p.error(f"checkpoint schema {ckpt_schema} is newer than "
                     f"supported {CHECKPOINT_SCHEMA_VERSION}")
+        resume_errors = checkpoint_resume_errors(ckpt)
+        if resume_errors:
+            p.error("; ".join(resume_errors))
         base = MoEConfig(**ckpt["config"])
         base_d = asdict(base)
         # extension overrides win; everything else comes from the checkpoint
@@ -594,6 +644,17 @@ def main():
     cfg.capture_routing = args.telemetry_detail != "off"
     cfg.capture_attention = args.telemetry_detail == "full"
     cfg.attn_capture_tokens = max(1, args.telemetry_attn_tokens)
+
+    runtime_metadata = (ckpt or {}).get(CHECKPOINT_METADATA_KEY) or {}
+    try:
+        spec = runnable_spec_from_config(
+            cfg,
+            module_plan=runtime_metadata.get("module_plan"),
+            component_plan=runtime_metadata.get("component_plan"),
+            versions=runtime_metadata.get("versions"),
+        )
+    except (TypeError, ValueError) as e:
+        p.error(f"runnable spec handoff failed: {e}")
 
     # ---- run directory: config snapshot + JSONL metrics for the dashboard ---
     run_name = args.run_name or f"{args.preset}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -674,8 +735,8 @@ def main():
 
     if args.summary_only:
         with torch.device("meta"):  # build without allocating RAM
-            model = MoEGPT(cfg)
-        print(summarize(model))
+            model = component_runtime.build_model_from_spec(spec)
+        print(component_runtime.model_summary(model))
         return
 
     import moe_gpt as _mg
@@ -699,14 +760,14 @@ def main():
                  if cfg.n_big_experts else "")
               + (" | qwen2moe-compatible" if (cfg.rms_norm and cfg.shared_expert_gate
                  and not cfg.attn_out_bias and not cfg.expert_renorm) else ""))
-    model = MoEGPT(cfg).to(device)
+    model = component_runtime.build_model_from_spec(spec).to(device)
     resume_step = 0
     if ckpt is not None:
         resume_step = int(ckpt.get("step", 0))
         model.load_state_dict(ckpt["model_state"])
         ckpt.pop("model_state", None)  # free the fp32 copy before more allocs
         print(f"[init] resumed model weights (step {resume_step})")
-    print(summarize(model))
+    print(component_runtime.model_summary(model))
     model.set_gradient_checkpointing(not args.no_grad_ckpt)
     model.train()
 
@@ -761,14 +822,10 @@ def main():
         CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
         materialize_owned_states(optimizer)
         out = CHECKPOINT_DIR / f"{run_name}.pt"
-        torch.save({
-            "checkpoint_schema_version": CHECKPOINT_SCHEMA_VERSION,
-            "model_state": model.state_dict(),
-            "config": vars(cfg),
-            "optimizer_state": optimizer.state_dict(),
-            "step": step,
-            "losses": losses,
-        }, out)
+        torch.save(checkpoint_payload(
+            cfg=cfg, spec=spec, model=model, optimizer=optimizer,
+            step=step, losses=losses,
+        ), out)
         return out
 
     def poll_control(step: int) -> bool:
@@ -815,7 +872,7 @@ def main():
         indices = (None if pool <= 256 else
                    sorted(set(round(i * (pool - 1) / 255) for i in range(256))))
         layers = []
-        for li, blk in enumerate(model.blocks):
+        for li, blk in enumerate(getattr(model, "blocks", [])):
             moe = getattr(blk, "moe", None)
             if moe is None or moe.last_indices is None:
                 continue
@@ -956,7 +1013,7 @@ def main():
             if last_grad_norm is not None:
                 frame["grad_norm"] = last_grad_norm
             if cfg.capture_attention and split == "val":
-                for li, blk in enumerate(model.blocks):
+                for li, blk in enumerate(getattr(model, "blocks", [])):
                     attn = getattr(blk.attn, "last_attn", None)
                     if attn is not None:
                         frame["attention"] = [[round(v, 3) for v in row]
@@ -1069,9 +1126,12 @@ def main():
         with autocast_ctx or contextlib.nullcontext():
             ce_loss, aux_loss, z_loss, sticky_loss, anchor_loss, pr_loss = \
                 model(x, y)
-            loss = (ce_loss + aux_coef * aux_loss + z_coef * z_loss
-                    + sticky_coef * sticky_loss + anchor_coef * anchor_loss
-                    + prerouter_coef * pr_loss)
+            loss = compute_total_loss(spec=spec, ce=ce_loss, aux=aux_loss, z=z_loss,
+                                      sticky=sticky_loss, anchor=anchor_loss,
+                                      prerouter=pr_loss, aux_coef=aux_coef,
+                                      z_coef=z_coef, sticky_coef=sticky_coef,
+                                      anchor_coef=anchor_coef,
+                                      prerouter_coef=prerouter_coef)
         if scaler is not None:
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)

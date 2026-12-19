@@ -32,13 +32,14 @@ sys.path.insert(0, str(MODELS_DIR))
 
 from blueprint import OP_REGISTRY
 from graph_plan import (GRAPH_PLAN_VERSION, MAX_N_LAYER, UI_GRAPH_EDGE_LIMIT,
-                         UI_GRAPH_NODE_LIMIT, apply_graph_plan,
-                         validate_graph_plan)
+                         UI_GRAPH_NODE_LIMIT)
 from device_support import (device_details, device_name, free_vram_gib,
                             resolve_device)
 from presets import PRESETS
 import dataset_artifacts
 from run_launch import build_run_argv, estimate_required_gib, normalize_graph_plan, normalize_settings
+from runnable_spec import (apply_module_plan, runnable_spec_from_config,
+                           runnable_spec_from_preset)
 import run_protocol
 
 RUN_NAME_ARG_KEYS = ("preset", "steps", "batch_size", "block_size", "lr",
@@ -849,22 +850,26 @@ class Hub:
             return False, f"run name '{run_name}' already has metrics; pick another"
 
         from moe_gpt import MoEConfig
-        from presets import build_config, resolve_mixer_plan, summarize_config
+        from presets import build_config, summarize_config
         try:
             if resume:
                 summary = self.ckpt_run_summary(resume)
                 cfg = (MoEConfig(**summary["config"]) if summary
                        and summary.get("config") else None)
-            elif norm["arch"] or norm["graph_plan"]:
+                spec = (runnable_spec_from_config(cfg, summary=summary)
+                        if cfg is not None else None)
+            else:
                 cfg = build_config(preset, block_size=norm["block_size"],
                                    overrides=norm["arch"])
                 if norm["graph_plan"] is not None:
-                    apply_graph_plan(cfg, norm["graph_plan"])
-                    resolve_mixer_plan(cfg)
-                summary = summarize_config(cfg, None)
-            else:
-                cfg = build_config(preset, block_size=norm["block_size"])
-                summary = self.summaries.get(preset) or summarize_config(cfg, preset)
+                    apply_module_plan(cfg, norm["graph_plan"])
+                if norm["arch"] or norm["graph_plan"]:
+                    summary = summarize_config(cfg, None)
+                else:
+                    summary = (self.summaries.get(preset)
+                               or summarize_config(cfg, preset))
+                spec = runnable_spec_from_config(cfg, summary=summary)
+            summary = spec["summary"] if spec is not None else summary
             need = estimate_required_gib(summary, cfg, adam_states=norm["adam_states"],
                                          batch_size=norm["batch_size"],
                                          block_size=norm["block_size"])
@@ -1206,6 +1211,42 @@ PAGE = r"""<!DOCTYPE html>
                border-radius: 8px; padding: 6px 14px; cursor: pointer; font-size: 12px;
                margin: 0; }
   .subtabbtn.active { color: var(--fg); background: #10131a; border-color: var(--accent); }
+  .bp-v2-toggle { display:flex; gap:8px; align-items:center; margin:0 auto 10px; max-width:1650px; color:var(--dim); font-size:12px; }
+  .bp-v2-shell { display:grid; grid-template-columns: 220px minmax(0,1fr) 300px; gap:10px; align-items:stretch; }
+  .bp-v2-shell.hide-palette { grid-template-columns: 0 minmax(0,1fr) 300px; }
+  .bp-v2-shell.hide-inspector { grid-template-columns: 220px minmax(0,1fr) 0; }
+  .bp-v2-shell.hide-palette.hide-inspector { grid-template-columns: 0 minmax(0,1fr) 0; }
+  .bp-v2-panel { border:1px solid var(--line); border-radius:8px; background:#10131a; min-width:0; overflow:hidden; }
+  .bp-v2-panel[hidden] { display:none !important; }
+  .bp-v2-panel h3 { margin:0; padding:8px 10px; font-size:12px; color:var(--dim); border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .bp-v2-panel .body { padding:8px; }
+  .bp-v2-palette-list { max-height:320px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+  .bp-v2-group { border:1px solid #263043; border-radius:6px; }
+  .bp-v2-group summary { cursor:pointer; padding:6px 8px; color:var(--fg); font-size:12px; }
+  .bp-v2-group .items { padding:6px; display:flex; flex-direction:column; gap:4px; }
+  .bp-v2-item { text-align:left; width:100%; margin:0; font-size:11px; padding:5px 6px; }
+  .bp-v2-canvas-wrap { position:relative; min-width:0; }
+  .bp-v2-toolbar { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; align-items:center; }
+  .bp-v2-toolbar button { margin:0; padding:4px 8px; font-size:11px; }
+  .bp-v2-status { margin-top:6px; font-size:11px; color:var(--dim); display:flex; gap:10px; flex-wrap:wrap; }
+  .bp-v2-canvas-viewport { position:relative;height:420px;border:1px solid #334;overflow:hidden;background:#10131a; }
+  .bp-v2-world { position:absolute; left:0; top:0; transform-origin:0 0; }
+  .bp-v2-node.selected { outline:2px solid #ffcc66; }
+  .bp-v2-node .ports { font-size:10px; color:var(--dim); margin-top:4px; }
+  .bp-v2-port { cursor:pointer; padding:0 2px; border-radius:3px; }
+  .bp-v2-port:hover { background:#22324a; color:var(--fg); }
+  .bp-v2-port.candidate { outline:1px solid #57a; }
+  .bp-v2-port.incompatible { opacity:0.35; }
+  .bp-v2-inspector label { display:block; font-size:11px; color:var(--dim); margin-top:6px; }
+  .bp-v2-inspector input, .bp-v2-inspector select, .bp-v2-inspector textarea { width:100%; }
+  .bp-v2-readonly { background:#0c0e13; border:1px solid var(--line); border-radius:6px; padding:6px; font-size:11px; white-space:pre-wrap; }
+  .bp-v2-errors { margin-top:6px; max-height:180px; overflow:auto; }
+  .bp-v2-error { display:block; width:100%; text-align:left; margin:0 0 4px 0; font-size:11px; }
+  .bp-v2-badge { display:inline-block; padding:1px 5px; border-radius:8px; font-size:10px; border:1px solid var(--line); }
+  .bp-v2-badge.err { color:var(--bad); border-color:#5a2a2d; }
+  .bp-v2-badge.ok { color:var(--ok); border-color:#1e4a2d; }
+  @media (max-width: 1100px) { .bp-v2-shell { grid-template-columns: 1fr; } .bp-v2-canvas-viewport { height:340px; } }
+
   .layout-pp { display: grid; grid-template-columns: 360px minmax(0,1fr);
                gap: 14px; max-width: 1650px; margin: 0 auto; align-items: start; }
   @media (max-width: 900px) { .layout-pp { grid-template-columns: 1fr; } }
@@ -1669,6 +1710,74 @@ Start; the last-used values are remembered.</div>
     </div>
   </div>
   <div id="create_blueprint" style="display:none">
+    <label class="bp-v2-toggle"><input type="checkbox" id="bp_v2_toggle">Blueprint editor v2 (default on; uncheck for legacy editor rollback)</label>
+    <div id="bp_v2_shell" class="bp-v2-shell" style="display:none">
+      <div class="bp-v2-panel" id="bp_v2_palette" data-region="palette">
+        <h3>Palette <button id="bp_v2_palette_toggle" type="button" title="Collapse palette">Hide</button></h3>
+        <div class="body">
+          <input id="bp_v2_search" placeholder="Search nodes..." aria-label="Search palette">
+          <div class="sub" style="margin:6px 0">Drag to canvas or click to create.</div>
+          <div id="bp_v2_palette_list" class="bp-v2-palette-list"></div>
+        </div>
+      </div>
+      <div class="bp-v2-panel bp-v2-canvas-wrap" data-region="canvas">
+        <h3>Canvas <span id="bp_v2_dirty_badge" class="bp-v2-badge">clean</span></h3>
+        <div class="body">
+          <div class="bp-v2-toolbar" style="margin-bottom:4px">
+            <input id="bp_v2_name" value="ssd-blueprint" placeholder="name" style="width:140px">
+            <select id="bp_v2_base" style="width:120px"></select>
+            <select id="bp_v2_list" style="width:160px"></select>
+            <button id="bp_v2_new" type="button">New</button>
+            <button id="bp_v2_load" type="button">Load</button>
+            <button id="bp_v2_save" type="button">Save</button>
+            <button id="bp_v2_train" type="button">Train this blueprint</button>
+            <button id="bp_v2_from_quick" type="button" title="Regenerate from Quick Tuning">From Quick Tuning</button>
+          </div>
+          <div class="bp-v2-toolbar">
+            <button id="bp_v2_undo" type="button" title="Undo (Ctrl/Cmd+Z)">Undo</button>
+            <button id="bp_v2_redo" type="button" title="Redo (Ctrl/Cmd+Y)">Redo</button>
+            <button id="bp_v2_delete" type="button">Delete</button>
+            <button id="bp_v2_duplicate" type="button">Duplicate</button>
+            <button id="bp_v2_copy" type="button">Copy</button>
+            <button id="bp_v2_paste" type="button">Paste</button>
+            <button id="bp_v2_fit" type="button">Fit</button>
+            <button id="bp_v2_autolayout" type="button">Auto-layout</button>
+            <button id="bp_v2_snap" type="button">Snap: on</button>
+            <button id="bp_v2_validate" type="button">Compile/Validate</button>
+            <button id="bp_v2_toggle_json" type="button">Advanced JSON</button>
+            <button id="bp_v2_inspector_toggle" type="button">Inspector</button>
+          </div>
+          <div id="bp_v2_canvas_viewport" class="bp-v2-canvas-viewport" tabindex="0" aria-label="Blueprint canvas" aria-keyshortcuts="Delete Control+Z Control+Y Control+C Control+V Control+D">
+            <div id="bp_v2_world" class="bp-v2-world">
+              <svg id="bp_v2_edges" style="position:absolute;left:0;top:0;width:2400px;height:1600px;pointer-events:none"></svg>
+              <div id="bp_v2_nodes" style="position:absolute;left:0;top:0;width:2400px;height:1600px"></div>
+            </div>
+          </div>
+          <div class="bp-v2-status" id="bp_v2_status">
+            <span id="bp_v2_status_sel">selection: none</span>
+            <span id="bp_v2_status_zoom">zoom: 100%</span>
+            <span id="bp_v2_status_dirty">dirty: no</span>
+            <span id="bp_v2_status_mode">mode: canvas</span>
+          </div>
+          <div id="bp_v2_json_panel" style="display:none;margin-top:8px">
+            <div class="sub" style="margin-bottom:4px">Advanced JSON edits the same canonical document.</div>
+            <textarea id="bp_v2_json" style="width:100%;height:220px;font-family:monospace" spellcheck="false"></textarea>
+            <div class="row" style="margin-top:6px"><button id="bp_v2_apply_json" type="button">Apply JSON to document</button><button id="bp_v2_refresh_json" type="button">Refresh JSON from document</button></div>
+          </div>
+          <div id="bp_v2_fallback" class="sub" style="display:none;margin-top:8px;color:var(--warn)"></div>
+        </div>
+      </div>
+      <div class="bp-v2-panel bp-v2-inspector" id="bp_v2_inspector" data-region="inspector">
+        <h3>Inspector</h3>
+        <div class="body">
+          <div id="bp_v2_inspector_body" class="bp-v2-inspector">No selection.</div>
+          <h3 style="margin-top:10px;padding-left:0">Errors</h3>
+          <div id="bp_v2_errors" class="bp-v2-errors" aria-label="Validation errors"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="bp_legacy_editor">
     <div class="layout-pp">
       <div class="col">
         <div class="panel"><h2>Graph canvas</h2>
@@ -1713,7 +1822,7 @@ Start; the last-used values are remembered.</div>
             <label>Base preset</label><select id="bp_base"></select>
             <label>Saved blueprints</label><select id="bp_list"></select>
             <button id="b_bp_new">New</button>
-            <button id="b_bp_from_quick">From Quick Tuning</button>
+            <button id="b_bp_from_quick" title="Synthesize a new starter Blueprint from the Quick Tuning knob subset">From Quick Tuning (regenerate)</button>
             <button id="b_bp_load">Load</button>
             <button id="b_bp_delete">Delete</button>
           </div>
@@ -1730,6 +1839,7 @@ Start; the last-used values are remembered.</div>
           <pre class="log" id="bp_status">No blueprint compiled yet.</pre>
         </div>
       </div>
+    </div>
     </div>
   </div>
 </div>
@@ -3390,6 +3500,12 @@ for (const id of ARCH_IDS) el(id).addEventListener("input", scheduleSummary);
 for (const id of ARCH_STRING_IDS) el(id).addEventListener("change", scheduleSummary);
 for (const id of ["f_rms","f_shexgate","f_attnbias","f_renorm"])
   el(id).addEventListener("change", scheduleSummary);
+for (const id of LIVE_ARCH_IDS.concat(["f_block"])) {
+  el(id).addEventListener("input", () => scheduleQuickTuningSync(false));
+  el(id).addEventListener("change", () => scheduleQuickTuningSync(false));
+}
+for (const id of ["f_preset","f_train_preset"])
+  el(id).addEventListener("change", () => scheduleQuickTuningSync(true));
 for (const id of ["f_model_family","f_mixer_type","f_dense_target"]) {
   el(id).addEventListener("change", () => {
     applyFamilyMixerCoupling();
@@ -3409,16 +3525,19 @@ el("f_device").addEventListener("change", () => { if (HUB) renderDeviceInfo(HUB)
 el("f_dataset").onchange = syncVocabFromDataset;
 el("f_vocab").addEventListener("input", syncDatasetFromVocab);
 bindDiag();
+document.addEventListener('DOMContentLoaded', () => { try { bpV2BindOnce(); } catch(e) { console.error(e); } });
 
 // ---- Top-level tabs -------------------------------------------------------
 let activeTab = "training";
 let ppTab = false;
 let BP = null;
+let BP_QT = null;
 let bpDirty = false;
 let bpPositions = {};
 let bpCards = {};
 let bpDrag = null;
 let bpRedrawQueued = false;
+let bpQtSyncTimer = null;
 const BP_OP_PORTS = __BP_PORT_REGISTRY__;
 function bpPortNames(ports) {
   return (ports || []).map(p => typeof p === "string" ? p : p.name);
@@ -3848,20 +3967,578 @@ el("bp_json").addEventListener("input", () => { bpDirty = true; });
 document.addEventListener("keydown", ev => {
   if (ev && ev.key === "Escape" && bpDrag) bpCancelDrag();
 });
+
+const BP_V2_KEY = "blueprint_editor_v2";
+const BP_V2_SNAP = 20;
+let bpV2Enabled = false;
+let bpV2Zoom = 1;
+let bpV2Pan = {x: 0, y: 0};
+let bpV2Selection = [];
+let bpV2Clipboard = null;
+let bpV2Connect = null;
+let bpV2History = [];
+let bpV2HistoryIndex = -1;
+let bpV2Snap = true;
+let bpV2ShowJson = false;
+let bpV2Errors = [];
+let bpV2Dirty = false;
+const BP_V2_GROUPS = [
+  {name: "Base", ops: ["Preset/Base", "Core", "Validation", "Validation Node", "Export Target"]},
+  {name: "Attention/Mixer", ops: ["Attention", "Attention Mixer", "Mamba Mixer", "Parallel Mixer", "Sequence Mixer"]},
+  {name: "FFN/MoE", ops: ["Dense FFN", "Routed MoE", "Shared Expert", "Big Experts"]},
+  {name: "Model/Layout", ops: ["Model Family", "Norm/RoPE/Export Semantics", "SSD Locality"]},
+  {name: "Graph", ops: ["Transformer Block", "Block Stack", "Input"]},
+];
+function bpV2AllOps() {
+  const listed = new Set(BP_V2_GROUPS.flatMap(g => g.ops));
+  const rest = Object.keys(BP_OP_PORTS || {}).filter(op => !listed.has(op)).sort();
+  return rest.length ? BP_V2_GROUPS.concat([{name:"Other", ops: rest}]) : BP_V2_GROUPS;
+}
+function bpV2ReadEnabled() {
+  try { return localStorage.getItem(BP_V2_KEY) !== "0"; } catch (e) { return true; }
+}
+function bpV2WriteEnabled(v) {
+  try { localStorage.setItem(BP_V2_KEY, v ? "1" : "0"); } catch (e) {}
+}
+function bpV2SetEnabled(v) {
+  bpV2Enabled = !!v;
+  bpV2WriteEnabled(bpV2Enabled);
+  const shell = el("bp_v2_shell");
+  const legacy = el("bp_legacy_editor");
+  if (shell) shell.style.display = bpV2Enabled ? "" : "none";
+  if (legacy) legacy.style.display = bpV2Enabled ? "none" : "";
+  const toggle = el("bp_v2_toggle");
+  if (toggle) toggle.checked = bpV2Enabled;
+  if (bpV2Enabled) { bpV2EnsureDoc(); bpV2Render(); }
+}
+function bpV2EnsureDoc() {
+  if (!BP) {
+    const parsed = bpGraphLoad();
+    if (!parsed) bpSend({action:"new", name: el("bp_name").value.trim() || "ssd-blueprint", preset: el("bp_base").value || currentPreset()});
+  }
+}
+function bpV2Clone(x) { return JSON.parse(JSON.stringify(x)); }
+function bpV2PushHistory(label) {
+  if (!BP) return;
+  const snap = bpV2Clone({bp: BP, selection: bpV2Selection});
+  bpV2History = bpV2History.slice(0, bpV2HistoryIndex + 1);
+  bpV2History.push(snap);
+  if (bpV2History.length > 100) bpV2History.shift();
+  bpV2HistoryIndex = bpV2History.length - 1;
+}
+function bpV2RestoreHistory(index) {
+  const snap = bpV2History[index];
+  if (!snap) return;
+  BP = bpV2Clone(snap.bp);
+  bpV2Selection = (snap.selection || []).slice();
+  bpV2HistoryIndex = index;
+  bpDirty = true; bpV2Dirty = true;
+  bpV2SyncJsonFromDoc();
+  bpV2Render();
+}
+function bpV2Undo() { if (bpV2HistoryIndex > 0) bpV2RestoreHistory(bpV2HistoryIndex - 1); }
+function bpV2Redo() { if (bpV2HistoryIndex < bpV2History.length - 1) bpV2RestoreHistory(bpV2HistoryIndex + 1); }
+function bpV2MarkDirty() { bpDirty = true; bpV2Dirty = true; const b = el("bp_v2_dirty_badge"); if (b) { b.textContent = "dirty"; b.className = "bp-v2-badge err"; } const s = el("bp_v2_status_dirty"); if (s) s.textContent = "dirty: yes"; }
+function bpV2ClearDirty() { bpV2Dirty = false; const b = el("bp_v2_dirty_badge"); if (b) { b.textContent = "clean"; b.className = "bp-v2-badge ok"; } const s = el("bp_v2_status_dirty"); if (s) s.textContent = "dirty: no"; }
+function bpV2NodeById(id) { return (BP && BP.nodes || []).find(n => n.id === id); }
+function bpV2SelectedNodes() { return (BP && BP.nodes || []).filter(n => bpV2Selection.includes(n.id)); }
+function bpV2SetSelection(ids, additive) {
+  if (additive) {
+    const set = new Set(bpV2Selection);
+    ids.forEach(id => { if (set.has(id)) set.delete(id); else set.add(id); });
+    bpV2Selection = [...set];
+  } else {
+    bpV2Selection = ids.slice();
+  }
+  bpV2Render();
+}
+function bpV2IsCompatible(fromNode, fromPort, toNode, toPort) {
+  const src = bpPortSpec(bpNodePorts(fromNode).outputs, fromPort);
+  const dst = bpPortSpec(bpNodePorts(toNode).inputs, toPort);
+  if (!src || !dst) return false;
+  return src.valueType === dst.valueType || src.valueType === "any" || dst.valueType === "any";
+}
+function bpV2SnapPos(v) { return bpV2Snap ? Math.round(v / BP_V2_SNAP) * BP_V2_SNAP : Math.round(v); }
+function bpV2CanvasPoint(clientX, clientY) {
+  const vp = el("bp_v2_canvas_viewport");
+  const r = vp.getBoundingClientRect();
+  return {x: (clientX - r.left - bpV2Pan.x) / bpV2Zoom, y: (clientY - r.top - bpV2Pan.y) / bpV2Zoom};
+}
+function bpV2ApplyWorldTransform() {
+  const world = el("bp_v2_world");
+  if (world) world.style.transform = `translate(${bpV2Pan.x}px,${bpV2Pan.y}px) scale(${bpV2Zoom})`;
+  const z = el("bp_v2_status_zoom"); if (z) z.textContent = `zoom: ${Math.round(bpV2Zoom*100)}%`;
+}
+function bpV2CreateNode(type, pos) {
+  if (!BP) bpGraphLoad();
+  if (!BP) return null;
+  if (!BP_OP_PORTS[type]) return null;
+  bpV2PushHistory("create");
+  BP.nodes = BP.nodes || [];
+  let n = BP.nodes.length + 1; let id = `bp-graph-${n}`;
+  while (BP.nodes.some(node => node.id === id)) id = `bp-graph-${++n}`;
+  const config = {};
+  if (type === "Transformer Block") {
+    const used = new Set((BP.nodes || []).filter(node => node.type === "Transformer Block" && node.config && Number.isInteger(Number(node.config.index))).map(node => Number(node.config.index)));
+    const nLayer = bpEffectiveNLayers(BP); let index = -1;
+    for (let i = 0; i < nLayer; i++) { if (!used.has(i)) { index = i; break; } }
+    if (index >= 0) config.index = index;
+  }
+  if (type === "Parallel Mixer") config.combine = "add";
+  const p = pos || {x: 60 + (BP.nodes.length % 4) * 220, y: 60 + Math.floor(BP.nodes.length / 4) * 140};
+  BP.nodes.push({id, type, config, position: {x: bpV2SnapPos(p.x), y: bpV2SnapPos(p.y)}});
+  bpV2Selection = [id];
+  bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render(); return id;
+}
+function bpV2DeleteSelection() {
+  if (!BP || !bpV2Selection.length) return;
+  bpV2PushHistory("delete");
+  const ids = new Set(bpV2Selection);
+  BP.nodes = (BP.nodes || []).filter(n => !ids.has(n.id));
+  BP.edges = (BP.edges || []).filter(e => { const en = bpEdgeEndpoints(e); return !ids.has(en.from) && !ids.has(en.to); });
+  bpV2Selection = [];
+  bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+}
+function bpV2DuplicateSelection() {
+  if (!BP) return;
+  const selected = bpV2SelectedNodes(); if (!selected.length) return;
+  bpV2PushHistory("duplicate");
+  const idMap = {};
+  const created = [];
+  for (const node of selected) {
+    let n = (BP.nodes || []).length + 1; let id = `${node.id}-copy`;
+    while ((BP.nodes || []).some(x => x.id === id)) id = `${node.id}-copy-${n++}`;
+    idMap[node.id] = id;
+    const copy = bpV2Clone(node);
+    copy.id = id;
+    copy.position = {x: ((node.position||{}).x || 40) + 30, y: ((node.position||{}).y || 40) + 30};
+    BP.nodes.push(copy); created.push(id);
+  }
+  const selectedSet = new Set(selected.map(n => n.id));
+  for (const edge of (BP.edges || [])) {
+    const en = bpEdgeEndpoints(edge);
+    if (selectedSet.has(en.from) && selectedSet.has(en.to)) {
+      BP.edges.push({from_node: idMap[en.from], from_port: en.fromPort, to_node: idMap[en.to], to_port: en.toPort});
+    }
+  }
+  bpV2Selection = created;
+  bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+}
+function bpV2CopySelection() {
+  const selected = bpV2SelectedNodes(); if (!selected.length) return;
+  const ids = new Set(selected.map(n => n.id));
+  bpV2Clipboard = {nodes: bpV2Clone(selected), edges: bpV2Clone((BP.edges || []).filter(e => { const en = bpEdgeEndpoints(e); return ids.has(en.from) && ids.has(en.to); }))};
+}
+function bpV2PasteSelection() {
+  if (!BP || !bpV2Clipboard) return;
+  bpV2PushHistory("paste");
+  const idMap = {}; const created = [];
+  for (const node of bpV2Clipboard.nodes || []) {
+    let n = (BP.nodes || []).length + 1; let id = `${node.id}-paste`;
+    while ((BP.nodes || []).some(x => x.id === id)) id = `${node.id}-paste-${n++}`;
+    idMap[node.id] = id;
+    const copy = bpV2Clone(node); copy.id = id;
+    copy.position = {x: ((node.position||{}).x || 40) + 40, y: ((node.position||{}).y || 40) + 40};
+    BP.nodes.push(copy); created.push(id);
+  }
+  for (const edge of bpV2Clipboard.edges || []) {
+    const en = bpEdgeEndpoints(edge);
+    if (idMap[en.from] && idMap[en.to]) BP.edges.push({from_node:idMap[en.from], from_port:en.fromPort, to_node:idMap[en.to], to_port:en.toPort});
+  }
+  bpV2Selection = created; bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+}
+function bpV2AutoLayout() {
+  if (!BP) return; bpV2PushHistory("autolayout");
+  (BP.nodes || []).forEach((node, i) => { node.position = {x: 40 + (i % 4) * 240, y: 40 + Math.floor(i / 4) * 160}; });
+  bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+}
+function bpV2FitView() {
+  if (!BP || !(BP.nodes || []).length) { bpV2Zoom = 1; bpV2Pan = {x:0,y:0}; bpV2ApplyWorldTransform(); return; }
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  (BP.nodes||[]).forEach((n,i)=>{ const p=n.position||{x:40+(i%4)*220,y:40+Math.floor(i/4)*150}; minX=Math.min(minX,p.x); minY=Math.min(minY,p.y); maxX=Math.max(maxX,p.x+190); maxY=Math.max(maxY,p.y+120); });
+  const vp = el("bp_v2_canvas_viewport"); const w = vp.clientWidth || 800; const h = vp.clientHeight || 420;
+  const pad = 40; const sx = (w-pad*2)/Math.max(1,maxX-minX); const sy = (h-pad*2)/Math.max(1,maxY-minY);
+  bpV2Zoom = Math.max(0.3, Math.min(1.5, Math.min(sx,sy)));
+  bpV2Pan = {x: pad - minX*bpV2Zoom, y: pad - minY*bpV2Zoom};
+  bpV2ApplyWorldTransform();
+}
+function bpV2ToggleSnap() { bpV2Snap = !bpV2Snap; const b = el("bp_v2_snap"); if (b) b.textContent = `Snap: ${bpV2Snap ? "on" : "off"}`; }
+
+function bpV2SyncJsonFromDoc() {
+  if (!BP) return;
+  const ta = el("bp_v2_json"); if (ta) ta.value = JSON.stringify(BP, null, 2);
+  el("bp_json").value = JSON.stringify(BP, null, 2);
+}
+function bpV2LoadJsonToDoc() {
+  const ta = el("bp_v2_json"); if (!ta) return;
+  try {
+    const parsed = JSON.parse(ta.value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("blueprint must be object");
+    bpV2PushHistory("json");
+    BP = parsed; bpDirty = true; bpV2MarkDirty(); el("bp_json").value = JSON.stringify(BP, null, 2); bpV2Render();
+  } catch (e) { bpShow({ok:false,error:"invalid blueprint JSON: " + e.message}); }
+}
+function bpV2SetStatusMode(text) { const s = el("bp_v2_status_mode"); if (s) s.textContent = "mode: " + text; }
+function bpV2NodeConfigSpec(node) {
+  const spec = (BP_OP_PORTS && BP_OP_PORTS[node.type]) ? null : null;
+  // derive config spec from OP_REGISTRY-ish info not embedded; use known keys from existing node config + common typed fields.
+  const common = {d_model:"int",n_layer:"int",n_heads:"int",head_dim:"int",n_experts:"int",top_k:"int",d_ff:"int",n_shared_experts:"int",shared_d_ff:"int",n_big_experts:"int",big_d_ff:"int",prerouter_hidden:"int",vocab_size:"int",mamba_d_state:"int",mamba_d_conv:"int",mamba_expand:"int",mamba_dt_rank:"int",dropout:"float",rms_norm:"bool",shared_expert_gate:"bool",attn_out_bias:"bool",expert_renorm:"bool",model_family:"str",mixer_type:"str",dense_target:"str",mamba_norm:"str",mixer_pattern:"str",mamba_parallel_combine:"str",combine:"str",preset:"str",targets:"list[str]",index:"int"};
+  return common;
+}
+function bpV2RenderInspector() {
+  const body = el("bp_v2_inspector_body"); if (!body) return;
+  const nodes = bpV2SelectedNodes();
+  if (nodes.length !== 1) { body.innerHTML = nodes.length ? `${nodes.length} nodes selected.` : "No selection."; return; }
+  const node = nodes[0];
+  const cfg = node.config || {};
+  const spec = bpV2NodeConfigSpec(node);
+  const knownKeys = Object.keys(cfg).filter(k => Object.prototype.hasOwnProperty.call(spec,k));
+  const unknownKeys = Object.keys(cfg).filter(k => !Object.prototype.hasOwnProperty.call(spec,k));
+  let html = `<div class="sub"><b>${esc(node.id)}</b> (${esc(node.type)})</div>`;
+  html += `<label>id</label><input id="bp_v2_ins_id" value="${esc(node.id)}">`;
+  html += `<label>type</label><input value="${esc(node.type)}" disabled>`;
+  const keys = knownKeys.length ? knownKeys : Object.keys(cfg);
+  if (!keys.length) html += `<div class="sub" style="margin-top:6px">No config fields.</div>`;
+  for (const k of keys) {
+    const t = spec[k] || "str";
+    const v = cfg[k];
+    html += `<label>${esc(k)} (${esc(t)})</label>`;
+    if (t === "bool") {
+      html += `<select data-k="${esc(k)}" class="bp-v2-cfg"><option value="true" ${v===true?"selected":""}>true</option><option value="false" ${v===false?"selected":""}>false</option></select>`;
+    } else {
+      html += `<input data-k="${esc(k)}" class="bp-v2-cfg" value="${esc(Array.isArray(v)?JSON.stringify(v): (v ?? ""))}">`;
+    }
+  }
+  if (unknownKeys.length) {
+    html += `<div style="margin-top:8px" class="sub">Unknown fields (read-only)</div>`;
+    for (const k of unknownKeys) {
+      html += `<label>${esc(k)}</label><textarea class="bp-v2-readonly" readonly>${esc(typeof cfg[k]==="string"?cfg[k]:JSON.stringify(cfg[k], null, 2))}</textarea>`;
+    }
+  }
+  body.innerHTML = html;
+  const idInput = el("bp_v2_ins_id");
+  if (idInput) idInput.onchange = () => {
+    const next = idInput.value.trim(); if (!next || next === node.id) return;
+    if ((BP.nodes||[]).some(n => n.id === next)) { bpShow({ok:false,error:"duplicate node id"}); idInput.value=node.id; return; }
+    bpV2PushHistory("rename");
+    (BP.edges||[]).forEach(e => { const en=bpEdgeEndpoints(e); if (en.from===node.id) e.from_node=next; if (en.to===node.id) e.to_node=next; });
+    node.id = next; bpV2Selection = [next]; bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+  };
+  body.querySelectorAll(".bp-v2-cfg").forEach(inp => {
+    inp.onchange = () => {
+      const k = inp.dataset.k; const t = spec[k] || "str"; let raw = inp.value;
+      bpV2PushHistory("config");
+      node.config = node.config || {};
+      try {
+        if (t === "int") node.config[k] = raw === "" ? undefined : parseInt(raw,10);
+        else if (t === "float") node.config[k] = raw === "" ? undefined : Number(raw);
+        else if (t === "bool") node.config[k] = raw === "true";
+        else if (t === "list[str]") node.config[k] = raw.trim() ? JSON.parse(raw) : [];
+        else node.config[k] = raw;
+        if (node.config[k] === undefined) delete node.config[k];
+        bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+      } catch (e) { bpShow({ok:false,error:`invalid value for ${k}`}); }
+    };
+  });
+}
+function bpV2RenderPalette() {
+  const root = el("bp_v2_palette_list"); if (!root) return;
+  const q = (el("bp_v2_search").value || "").toLowerCase().trim();
+  root.innerHTML = "";
+  for (const group of bpV2AllOps()) {
+    const ops = group.ops.filter(op => !q || op.toLowerCase().includes(q) || group.name.toLowerCase().includes(q));
+    if (!ops.length) continue;
+    const details = document.createElement("details"); details.className = "bp-v2-group"; details.open = true;
+    const sum = document.createElement("summary"); sum.textContent = group.name; details.appendChild(sum);
+    const items = document.createElement("div"); items.className = "items";
+    for (const op of ops) {
+      const btn = document.createElement("button"); btn.type="button"; btn.className="bp-v2-item"; btn.textContent=op; btn.draggable=true;
+      btn.onclick = () => bpV2CreateNode(op);
+      btn.ondragstart = (ev) => { ev.dataTransfer.setData("text/plain", op); ev.dataTransfer.effectAllowed = "copy"; };
+      items.appendChild(btn);
+    }
+    details.appendChild(items); root.appendChild(details);
+  }
+}
+function bpV2RenderErrors() {
+  const root = el("bp_v2_errors"); if (!root) return;
+  root.innerHTML = "";
+  if (!bpV2Errors.length) { root.textContent = "No validation errors."; return; }
+  bpV2Errors.forEach((err, i) => {
+    const b = document.createElement("button");
+    b.type="button"; b.className="bp-v2-error"; b.tabIndex=0;
+    b.textContent = `${err.message || err}` + (err.node ? ` [${err.node}]` : "");
+    b.onclick = () => { if (err.node) { bpV2SetSelection([err.node], false); const n = bpV2NodeById(err.node); if (n && n.position) { bpV2Pan = {x: 80 - (n.position.x||0)*bpV2Zoom, y: 80 - (n.position.y||0)*bpV2Zoom}; bpV2ApplyWorldTransform(); } } };
+    root.appendChild(b);
+  });
+}
+function bpV2ErrorsFromResult(out) {
+  const errs = [];
+  for (const msg of (out.errors || [])) {
+    const m = String(msg);
+    const nm = m.match(/node ([^: ]+)|node '([^']+)'/);
+    errs.push({message:m, node: nm ? (nm[1] || nm[2]) : null});
+  }
+  return errs;
+}
+
+function bpV2RenderCanvas() {
+  const nodesEl = el("bp_v2_nodes"); const edgesEl = el("bp_v2_edges"); if (!nodesEl || !edgesEl) return;
+  nodesEl.innerHTML = ""; edgesEl.innerHTML = "";
+  if (!BP) return;
+  const nodes = BP.nodes || []; const edges = BP.edges || [];
+  const capExceeded = nodes.length > BP_UI_NODE_LIMIT || edges.length > BP_UI_EDGE_LIMIT;
+  const fallback = el("bp_v2_fallback");
+  if (capExceeded) {
+    if (fallback) { fallback.style.display = ""; fallback.textContent = `JSON-only mode: graph too large for visual editor (${nodes.length} nodes, ${edges.length} edges; limits ${BP_UI_NODE_LIMIT}/${BP_UI_EDGE_LIMIT}). Document remains editable in Advanced JSON.`; }
+    nodesEl.innerHTML = '<div class="sub" style="padding:12px">Visual canvas disabled by cap; use Advanced JSON.</div>';
+    bpV2SetStatusMode("json-only (cap)");
+    return;
+  } else {
+    if (fallback) { fallback.style.display = "none"; fallback.textContent = ""; }
+    bpV2SetStatusMode(bpV2ShowJson ? "canvas+json" : "canvas");
+  }
+  // edges
+  const posOf = (nodeId, port, isOut) => {
+    const node = nodes.find(n=>n.id===nodeId); const idx = nodes.indexOf(node);
+    const p = (node && node.position) || {x:40+(idx%4)*220,y:40+Math.floor(idx/4)*150};
+    const ports = bpNodePorts(node); const list = bpPortNames(isOut ? ports.outputs : ports.inputs);
+    const off = Math.max(0, list.indexOf(port)) * 14 + 34;
+    return {x:p.x + (isOut?190:0), y:p.y + off};
+  };
+  edges.forEach((edge, index) => {
+    const en = bpEdgeEndpoints(edge);
+    const a = posOf(en.from, en.fromPort, true); const b = posOf(en.to, en.toPort, false);
+    const valid = bpEdgeIsValid(edge);
+    const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+    path.setAttribute("d", `M ${a.x} ${a.y} L ${b.x} ${b.y}`);
+    path.setAttribute("stroke", valid ? "#6ce" : "#f66");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("fill","none");
+    if (!valid) path.setAttribute("stroke-dasharray","6 4");
+    edgesEl.appendChild(path);
+  });
+  // nodes
+  nodes.forEach((node, i) => {
+    const pos = node.position || {x:40+(i%4)*220, y:40+Math.floor(i/4)*150};
+    node.position = {x: pos.x, y: pos.y};
+    const card = document.createElement("div");
+    card.className = "bp-node bp-v2-node" + (bpV2Selection.includes(node.id) ? " selected" : "");
+    card.style.position="absolute"; card.style.left=pos.x+"px"; card.style.top=pos.y+"px"; card.style.width="190px";
+    card.style.padding="6px"; card.style.border="1px solid #57a"; card.style.background="#182031"; card.style.borderRadius="4px"; card.style.color="#dfe";
+    card.tabIndex = 0; card.dataset.nodeId = node.id;
+    card.setAttribute("aria-label", `Node ${node.id}: ${node.type}`);
+    const ports = bpNodePorts(node);
+    const ins = bpPortNames(ports.inputs); const outs = bpPortNames(ports.outputs);
+    const err = bpV2Errors.find(e => e.node === node.id);
+    const badge = err ? `<span class="bp-v2-badge err">error</span>` : "";
+    let html = `<div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(node.id)}</strong>${badge}</div><div class="sub">${esc(node.type)}</div>`;
+    html += `<div class="ports">in: ${ins.map(p=>`<span class="bp-v2-port bp-v2-port-in" data-port="${esc(p)}" data-dir="in">${esc(p)}</span>`).join(", ") || "-"}</div>`;
+    html += `<div class="ports">out: ${outs.map(p=>`<span class="bp-v2-port bp-v2-port-out" data-port="${esc(p)}" data-dir="out">${esc(p)}</span>`).join(", ") || "-"}</div>`;
+    card.innerHTML = html;
+    // port click wiring
+    card.querySelectorAll(".bp-v2-port").forEach(pel => {
+      const port = pel.dataset.port; const dir = pel.dataset.dir;
+      pel.tabIndex = 0;
+      pel.setAttribute("role","button");
+      pel.setAttribute("aria-label", `${dir} port ${port} on ${node.id}`);
+      pel.onclick = (ev) => { ev.stopPropagation(); bpV2HandlePortClick(node, port, dir); };
+      pel.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); bpV2HandlePortClick(node, port, dir); } };
+    });
+    // dim incompatible when connecting
+    if (bpV2Connect && bpV2Connect.nodeId !== node.id) {
+      card.querySelectorAll(".bp-v2-port-in").forEach(pel => {
+        const port = pel.dataset.port;
+        const fromNode = bpV2NodeById(bpV2Connect.nodeId);
+        const ok = fromNode && bpV2IsCompatible(fromNode, bpV2Connect.port, node, port);
+        pel.classList.add(ok ? "candidate" : "incompatible");
+      });
+    }
+    card.onclick = (ev) => { if (ev.target.closest(".bp-v2-port")) return; bpV2SetSelection([node.id], ev.shiftKey || ev.ctrlKey || ev.metaKey); };
+    card.onkeydown = (ev) => {
+      if (ev.target.closest(".bp-v2-port")) return;
+      if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); if (!bpV2Selection.includes(node.id)) bpV2SetSelection([node.id], false); bpV2DeleteSelection(); return; }
+      if (ev.key === "c" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) { const outsP = bpPortNames(bpNodePorts(node).outputs); if (outsP.length) { bpV2ConnectStart(node.id, outsP[0]); ev.preventDefault(); } return; }
+      const step = ev.shiftKey ? 20 : 5; const moves = {ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]};
+      if (moves[ev.key]) { ev.preventDefault(); bpV2PushHistory("move"); node.position = {x: bpV2SnapPos((node.position.x||0)+moves[ev.key][0]), y: bpV2SnapPos((node.position.y||0)+moves[ev.key][1])}; bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render(); bpV2FocusNode(node.id); }
+    };
+    // drag
+    card.onpointerdown = (ev) => {
+      if (ev.target.closest(".bp-v2-port") || ev.button !== 0) return;
+      ev.preventDefault(); card.setPointerCapture(ev.pointerId);
+      const start = bpV2CanvasPoint(ev.clientX, ev.clientY);
+      const orig = {x: node.position.x || 0, y: node.position.y || 0};
+      let moved = false;
+      const onMove = (e2) => { const p = bpV2CanvasPoint(e2.clientX,e2.clientY); const dx=p.x-start.x, dy=p.y-start.y; if (!moved && (Math.abs(dx)>2||Math.abs(dy)>2)) { bpV2PushHistory("drag"); moved=true; }
+        if (moved) { node.position = {x: bpV2SnapPos(orig.x+dx), y: bpV2SnapPos(orig.y+dy)}; card.style.left=node.position.x+"px"; card.style.top=node.position.y+"px"; bpV2RenderEdgesOnly(); } };
+      const onUp = (e2) => { card.releasePointerCapture(e2.pointerId); card.removeEventListener("pointermove", onMove); card.removeEventListener("pointerup", onUp); if (moved) { bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render(); } };
+      card.addEventListener("pointermove", onMove); card.addEventListener("pointerup", onUp);
+    };
+    nodesEl.appendChild(card);
+  });
+  bpV2ApplyWorldTransform();
+}
+function bpV2RenderEdgesOnly() {
+  // cheap redraw by rerendering whole canvas for simplicity/minimal code
+  // (full redraw model is acceptable per ADR)
+  bpV2RenderCanvas();
+}
+function bpV2FocusNode(id) {
+  const eln = (el("bp_v2_nodes") || {}).querySelector ? el("bp_v2_nodes").querySelector(`[data-node-id="${CSS.escape(id)}"]`) : null;
+  if (eln && eln.focus) eln.focus();
+}
+function bpV2HandlePortClick(node, port, dir) {
+  if (dir === "out") { bpV2ConnectStart(node.id, port); return; }
+  if (!bpV2Connect) return;
+  bpV2ConnectComplete(node.id, port);
+}
+function bpV2ConnectStart(nodeId, port) {
+  bpV2Connect = {nodeId, port};
+  const s = el("bp_v2_status_sel"); if (s) s.textContent = `selection: ${bpV2Selection.join(", ") || "none"} | connecting from ${nodeId}.${port}`;
+  bpV2RenderCanvas();
+}
+function bpV2ConnectComplete(targetNodeId, targetPort) {
+  if (!BP || !bpV2Connect) return;
+  const fromNode = bpV2NodeById(bpV2Connect.nodeId); const toNode = bpV2NodeById(targetNodeId);
+  if (!fromNode || !toNode) { bpV2Connect = null; bpV2Render(); return; }
+  if (!bpV2IsCompatible(fromNode, bpV2Connect.port, toNode, targetPort)) { bpShow({ok:false,error:"incompatible port types"}); return; }
+  bpV2PushHistory("connect");
+  BP.edges = BP.edges || [];
+  const duplicate = BP.edges.some(e => { const en=bpEdgeEndpoints(e); return en.from===bpV2Connect.nodeId && en.fromPort===bpV2Connect.port && en.to===targetNodeId && en.toPort===targetPort; });
+  if (duplicate) { bpV2Connect=null; bpV2Render(); return; }
+  const targetSpec = bpPortSpec(bpNodePorts(toNode).inputs, targetPort);
+  if (targetSpec && !targetSpec.repeatable) {
+    BP.edges = BP.edges.filter(e => { const en=bpEdgeEndpoints(e); return !(en.to===targetNodeId && en.toPort===targetPort); });
+  }
+  BP.edges.push({from_node: bpV2Connect.nodeId, from_port: bpV2Connect.port, to_node: targetNodeId, to_port: targetPort});
+  bpV2Connect = null;
+  bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
+}
+
+function bpV2Render() {
+  if (!bpV2Enabled) return;
+  if (!BP) { bpGraphLoad(); }
+  if (!BP) return;
+  const n = el("bp_v2_name"); if (n && BP.name) n.value = BP.name;
+  const b = el("bp_v2_base"); if (b && BP.base_preset) b.value = BP.base_preset;
+  bpV2SyncJsonFromDoc();
+  bpV2RenderPalette();
+  bpV2RenderCanvas();
+  bpV2RenderInspector();
+  bpV2RenderErrors();
+  bpV2ApplyWorldTransform();
+  const sel = el("bp_v2_status_sel"); if (sel) sel.textContent = `selection: ${bpV2Selection.join(", ") || "none"}` + (bpV2Connect ? ` | connecting from ${bpV2Connect.nodeId}.${bpV2Connect.port}` : "");
+  const dirty = el("bp_v2_status_dirty"); if (dirty) dirty.textContent = `dirty: ${bpV2Dirty || bpDirty ? "yes" : "no"}`;
+}
+async function bpV2Save() {
+  if (!BP) return;
+  await bpSend({action:"save", blueprint: BP});
+  bpV2ClearDirty(); bpDirty = false; bpV2Render();
+}
+async function bpV2Load(name) {
+  if ((bpDirty || bpV2Dirty) && !confirm("Unsaved Blueprint changes will be lost. Load anyway?")) return;
+  await bpSend({action:"load", name: name || el("bp_list").value});
+  bpV2History = []; bpV2HistoryIndex = -1; bpV2PushHistory("load"); bpV2ClearDirty(); bpDirty = false; bpV2Render();
+}
+async function bpV2New() {
+  if ((bpDirty || bpV2Dirty) && !confirm("Unsaved Blueprint changes will be lost. Create new anyway?")) return;
+  await bpSend({action:"new", name: (el("bp_v2_name")||el("bp_name")).value.trim() || "ssd-blueprint", preset: (el("bp_v2_base")||el("bp_base")).value || currentPreset()});
+  bpV2History = []; bpV2HistoryIndex = -1; bpV2PushHistory("new"); bpV2ClearDirty(); bpV2Render();
+}
+async function bpV2Validate() {
+  if (!BP) return;
+  const out = await bpSend({action:"compile", blueprint: BP});
+  if (out) { bpV2Errors = bpV2ErrorsFromResult(out); bpV2Render(); }
+}
+function bpV2ShowValidation(out) {
+  bpV2Errors = bpV2ErrorsFromResult(out || {});
+  bpV2RenderErrors(); bpV2RenderCanvas();
+}
+function bpV2ToggleJsonPanel() {
+  bpV2ShowJson = !bpV2ShowJson;
+  const p = el("bp_v2_json_panel"); if (p) p.style.display = bpV2ShowJson ? "" : "none";
+  const b = el("bp_v2_toggle_json"); if (b) b.textContent = bpV2ShowJson ? "Hide JSON" : "Advanced JSON";
+  if (bpV2ShowJson) bpV2SyncJsonFromDoc();
+  bpV2SetStatusMode(bpV2ShowJson ? "canvas+json" : "canvas");
+}
+function bpV2BindOnce() {
+  if (window.__bpV2Bound) return; window.__bpV2Bound = true;
+  const tog = el("bp_v2_toggle");
+  if (tog) { tog.checked = bpV2ReadEnabled(); tog.addEventListener("change", () => bpV2SetEnabled(tog.checked)); }
+  const search = el("bp_v2_search"); if (search) search.addEventListener("input", bpV2RenderPalette);
+  const vp = el("bp_v2_canvas_viewport");
+  if (vp) {
+    vp.addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+    vp.addEventListener("drop", e => { e.preventDefault(); const op = e.dataTransfer.getData("text/plain"); if (op) { const p = bpV2CanvasPoint(e.clientX, e.clientY); bpV2CreateNode(op, p); } });
+    vp.addEventListener("wheel", e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const factor = e.deltaY < 0 ? 1.1 : 0.9; const before = bpV2CanvasPoint(e.clientX, e.clientY); bpV2Zoom = Math.max(0.2, Math.min(2.5, bpV2Zoom * factor)); const after = bpV2CanvasPoint(e.clientX, e.clientY); bpV2Pan.x += (after.x-before.x)*bpV2Zoom; bpV2Pan.y += (after.y-before.y)*bpV2Zoom; bpV2ApplyWorldTransform(); }, {passive:false});
+    vp.addEventListener("pointerdown", e => {
+      if (e.target.closest(".bp-v2-node")) return;
+      if (e.button !== 0) return;
+      const start = {x:e.clientX,y:e.clientY}; const pan0 = {...bpV2Pan};
+      const onMove = (e2) => { bpV2Pan = {x: pan0.x + (e2.clientX-start.x), y: pan0.y + (e2.clientY-start.y)}; bpV2ApplyWorldTransform(); };
+      const onUp = () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+      window.addEventListener("pointermove", onMove); window.addEventListener("pointerup", onUp);
+    });
+    vp.addEventListener("keydown", e => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); bpV2Undo(); }
+      else if (mod && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase()==="z"))) { e.preventDefault(); bpV2Redo(); }
+      else if (mod && e.key.toLowerCase() === "c") { e.preventDefault(); bpV2CopySelection(); }
+      else if (mod && e.key.toLowerCase() === "v") { e.preventDefault(); bpV2PasteSelection(); }
+      else if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); bpV2DuplicateSelection(); }
+      else if (e.key === "Delete" || e.key === "Backspace") { if (e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA" && e.target.tagName !== "SELECT") { e.preventDefault(); bpV2DeleteSelection(); } }
+      else if (e.key === "Escape") { bpV2Connect = null; bpV2Render(); }
+    });
+  }
+  const bind = (id, fn) => { const n = el(id); if (n) n.onclick = fn; };
+  bind("bp_v2_undo", bpV2Undo); bind("bp_v2_redo", bpV2Redo); bind("bp_v2_delete", bpV2DeleteSelection);
+  bind("bp_v2_duplicate", bpV2DuplicateSelection); bind("bp_v2_copy", bpV2CopySelection); bind("bp_v2_paste", bpV2PasteSelection);
+  bind("bp_v2_fit", bpV2FitView); bind("bp_v2_autolayout", bpV2AutoLayout); bind("bp_v2_snap", bpV2ToggleSnap);
+  bind("bp_v2_validate", bpV2Validate); bind("bp_v2_toggle_json", bpV2ToggleJsonPanel);
+  bind("bp_v2_apply_json", bpV2LoadJsonToDoc); bind("bp_v2_refresh_json", bpV2SyncJsonFromDoc);
+  bind("bp_v2_new", bpV2New); bind("bp_v2_load", () => bpV2Load((el("bp_v2_list")||{}).value || el("bp_list").value)); bind("bp_v2_save", bpV2Save);
+  bind("bp_v2_train", () => { const btn = el("b_bp_train"); if (btn) btn.click(); });
+  bind("bp_v2_from_quick", () => { const btn = el("b_bp_from_quick"); if (btn) btn.click(); });
+  const v2name = el("bp_v2_name"); if (v2name) v2name.addEventListener("change", () => { el("bp_name").value = v2name.value; if (BP) { BP.name = v2name.value.trim() || BP.name; bpV2MarkDirty(); bpV2SyncJsonFromDoc(); } });
+  const v2base = el("bp_v2_base"); if (v2base) v2base.addEventListener("change", () => { el("bp_base").value = v2base.value; });
+  const v2list = el("bp_v2_list"); if (v2list) v2list.addEventListener("change", () => { el("bp_list").value = v2list.value; });
+  bind("bp_v2_palette_toggle", () => { const shell = el("bp_v2_shell"); shell.classList.toggle("hide-palette"); const p = el("bp_v2_palette"); const hidden = shell.classList.contains("hide-palette"); p.hidden = hidden; el("bp_v2_palette_toggle").textContent = hidden ? "Show" : "Hide"; });
+  bind("bp_v2_inspector_toggle", () => { const shell = el("bp_v2_shell"); shell.classList.toggle("hide-inspector"); const p = el("bp_v2_inspector"); const hidden = shell.classList.contains("hide-inspector"); p.hidden = hidden; });
+  // hook existing buttons to v2 when enabled
+  const oldSave = el("b_bp_save").onclick;
+  el("b_bp_save").onclick = () => { if (bpV2Enabled) return bpV2Save(); const bp = bpRead(); if (bp) bpSend({action:"save", blueprint: bp}); };
+  const oldLoad = el("b_bp_load").onclick;
+  el("b_bp_load").onclick = () => { if (bpV2Enabled) return bpV2Load(el("bp_list").value); return bpSend({action:"load", name: el("bp_list").value}); };
+  const oldNew = el("b_bp_new").onclick;
+  el("b_bp_new").onclick = () => { if (bpV2Enabled) return bpV2New(); return bpSend({action:"new", name: el("bp_name").value.trim() || "ssd-blueprint", preset: el("bp_base").value}); };
+  const oldCompile = el("b_bp_compile").onclick;
+  el("b_bp_compile").onclick = () => { if (bpV2Enabled) return bpV2Validate(); const bp = bpRead(); if (bp) bpSend({action:"compile", blueprint: bp}); };
+  // keep legacy graph render synced when not enabled
+  bpV2SetEnabled(bpV2ReadEnabled());
+}
 function bpFillBase() {
   const sel = el("bp_base");
   if (!sel) return;
   const keys = HUB && HUB.summaries ? Object.keys(HUB.summaries) : ["spec", "spec32", "demo"];
   const sig = keys.join(",");
-  if (sel.dataset.keys === sig) return;
-  const cur = sel.value || currentPreset() || keys[0];
-  sel.innerHTML = keys.map(p => `<option value="${p}">${p}</option>`).join("");
-  if (keys.includes(cur)) sel.value = cur;
-  sel.dataset.keys = sig;
+  if (sel.dataset.keys !== sig) {
+    const cur = sel.value || currentPreset() || keys[0];
+    sel.innerHTML = keys.map(p => `<option value="${p}">${p}</option>`).join("");
+    if (keys.includes(cur)) sel.value = cur;
+    sel.dataset.keys = sig;
+  }
+  const v2 = el("bp_v2_base");
+  if (v2 && v2.dataset.keys !== sig) {
+    const cur = v2.value || sel.value || currentPreset() || keys[0];
+    v2.innerHTML = keys.map(p => `<option value="${p}">${p}</option>`).join("");
+    if (keys.includes(cur)) v2.value = cur;
+    v2.dataset.keys = sig;
+  }
 }
 function bpShow(out) {
   const status = el("bp_status");
   if (!status) return;
+  if (bpV2Enabled && out) bpV2ShowValidation(out);
   if (!out.compiled) {
     status.textContent = JSON.stringify(out, null, 2);
     return;
@@ -3881,6 +4558,8 @@ function bpShow(out) {
   ];
   if ((out.errors || []).length) lines.push("errors: " + out.errors.join(" | "));
   if ((out.warnings || []).length) lines.push("warnings: " + out.warnings.join(" | "));
+  if ((out.notices || []).length)
+    lines.push("quick tuning: " + out.notices.join(" | "));
   for (const k of targets) {
     const bad = (caps.reasons || {})[k] || [];
     if (bad.length) lines.push(`${k}: ${bad.join(" | ")}`);
@@ -3896,11 +4575,17 @@ async function bpSend(body) {
     if (out.blueprint) {
       BP = out.blueprint;
       bpDirty = false;
+      bpV2Dirty = false;
       el("bp_json").value = JSON.stringify(BP, null, 2);
       el("bp_name").value = BP.name || el("bp_name").value;
       el("bp_base").value = BP.base_preset || el("bp_base").value;
+      BP_QT = out.quick_tuning || BP_QT;
       bpGraphRender();
+      if (bpV2Enabled) { bpV2ClearDirty(); bpV2SyncJsonFromDoc(); if (!bpV2History.length) bpV2PushHistory("load"); bpV2Render(); }
+      if (out.quick_tuning && (body || {}).action !== "apply-form")
+        bpApplyQuickTuning(out.quick_tuning);
     }
+    if (bpV2Enabled && out && (out.errors || out.ok !== undefined)) bpV2ShowValidation(out);
     bpShow(out);
     bpRefreshList();
     refresh();
@@ -3920,6 +4605,12 @@ async function bpRefreshList() {
     sel.innerHTML = items.map(b =>
       `<option value="${esc(b.name)}">${esc(b.name)} (${esc(b.base_preset)})</option>`).join("");
     if (items.some(b => b.name === cur)) sel.value = cur;
+    const v2 = el("bp_v2_list");
+    if (v2) {
+      const cur2 = v2.value || cur;
+      v2.innerHTML = sel.innerHTML;
+      if (items.some(b => b.name === cur2)) v2.value = cur2;
+    }
   } catch (e) { /* keep existing list */ }
 }
 function bpRead() {
@@ -3940,6 +4631,67 @@ function bpQuickForm() {
     if (settings[k] === null || settings[k] === "") delete settings[k];
   }
   return settings;
+}
+function bpQuickSubset() {
+  const form = bpQuickForm();
+  const base = BP_QT || {};
+  const out = {preset: form.preset};
+  const keys = [...ARCH_KEYS, ...ARCH_STRING_KEYS,
+                "rms_norm", "shared_expert_gate", "attn_out_bias",
+                "expert_renorm"];
+  for (const k of keys) {
+    if (form[k] == null) continue;
+    if (base[k] === undefined || String(base[k]) !== String(form[k]))
+      out[k] = form[k];
+  }
+  if (form.block_size != null &&
+      (base.block_size === undefined ||
+       String(base.block_size) !== String(form.block_size)))
+    out.block_size = form.block_size;
+  return out;
+}
+function bpApplyQuickTuning(projection) {
+  BP_QT = projection || null;
+  if (!projection) return;
+  for (const id of ["f_preset", "f_train_preset"]) {
+    const node = el(id);
+    if (node && projection.base_preset) node.value = projection.base_preset;
+  }
+  if (projection.block_size != null && el("f_block"))
+    el("f_block").value = projection.block_size;
+  const applyOverrides = () => {
+    ARCH_IDS.forEach((id, i) => {
+      const k = ARCH_KEYS[i];
+      if (projection[k] != null) setArchValue(id, projection[k]);
+    });
+    ARCH_STRING_IDS.forEach((id, i) => {
+      const k = ARCH_STRING_KEYS[i];
+      if (projection[k] != null) setArchValue(id, projection[k]);
+    });
+    for (const [k, id] of [["rms_norm", "f_rms"],
+                           ["shared_expert_gate", "f_shexgate"],
+                           ["attn_out_bias", "f_attnbias"],
+                           ["expert_renorm", "f_renorm"]]) {
+      if (projection[k] != null) setArchValue(id, projection[k] ? "1" : "0");
+    }
+    refreshArchUI();
+  };
+  applyOverrides();
+  if (projection.base_preset)
+    fetchSummary(true).then(applyOverrides);
+}
+function scheduleQuickTuningSync() {
+  if (!BP) return;
+  clearTimeout(bpQtSyncTimer);
+  bpQtSyncTimer = setTimeout(bpPushQuickTuning, 400);
+}
+async function bpPushQuickTuning() {
+  bpQtSyncTimer = null;
+  if (!BP) return null;
+  const settings = bpQuickSubset();
+  const presetChanged = settings.preset && settings.preset !== BP.base_preset;
+  return bpSend({action: "apply-form", blueprint: BP, settings,
+                 rebase: presetChanged ? "collapse" : "keep"});
 }
 el("b_bp_new").onclick = () => bpSend({action: "new",
   name: el("bp_name").value.trim() || "ssd-blueprint",
@@ -4070,6 +4822,8 @@ function switchCreateSubtab(name) {
     bpRefreshList();
     if (bpDirty || !BP) bpGraphLoad();
     bpGraphRender();
+    bpV2BindOnce();
+    if (bpV2Enabled) { bpV2EnsureDoc(); if (!bpV2History.length && BP) bpV2PushHistory("init"); bpV2Render(); }
   }
 }
 el("subtab_create_quick").onclick = () => switchCreateSubtab("quick");
@@ -4637,12 +5391,8 @@ class Handler(BaseHTTPRequestHandler):
                 if cached:
                     self._send(200, cached["body"], "application/json")
                     return
-            from exporters.registry import capabilities as export_capabilities
-            from moe_gpt import MoEConfig
             from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_KEYS,
-                                 ARCH_STRINGS, ARCH_ZERO_OK, PRESETS,
-                                 build_config, resolve_mixer_plan,
-                                 summarize_config)
+                                 ARCH_STRINGS, ARCH_ZERO_OK, PRESETS)
             q = self._query_param
             preset = q("preset") or "spec32"
             resume = q("resume")
@@ -4664,20 +5414,29 @@ class Handler(BaseHTTPRequestHandler):
                     graph_plan_raw = q("graph_plan")
                     graph_plan = (json.loads(graph_plan_raw)
                                   if graph_plan_raw not in (None, "") else None)
-                    cfg = build_config(preset, overrides=overrides or None)
-                    if graph_plan is not None:
-                        apply_graph_plan(cfg, graph_plan)
-                        resolve_mixer_plan(cfg)
+                    preset_label = preset if not overrides else None
+                    spec = None
                     s = None
                     if resume:
                         ck = hub.resolve_ckpt(resume)
                         if ck:
                             s = hub.ckpt_run_summary(ck)
-                        if s is None:
-                            s = summarize_config(cfg, preset if not overrides else None)
+                        if s is not None:
+                            spec = runnable_spec_from_config(
+                                s["config"], summary=s)
+                        else:
+                            spec = runnable_spec_from_preset(
+                                preset, overrides=overrides or None,
+                                module_plan=graph_plan,
+                                preset_label=preset_label)
+                            s = spec["summary"]
                             s["resume_unverified"] = True
                     else:
-                        s = summarize_config(cfg, preset if not overrides else None)
+                        spec = runnable_spec_from_preset(
+                            preset, overrides=overrides or None,
+                            module_plan=graph_plan,
+                            preset_label=preset_label)
+                        s = spec["summary"]
                 except (ValueError, KeyError, TypeError) as e:
                     code = 400
                     body = json.dumps({"error": str(e)}).encode()
@@ -4685,8 +5444,7 @@ class Handler(BaseHTTPRequestHandler):
                     code = 400
                     body = json.dumps({"error": f"summary failed: {e}"}).encode()
                 else:
-                    cfg = MoEConfig(**s["config"]) if s and s.get("config") else None
-                    caps = export_capabilities(cfg)
+                    caps = spec["capabilities"]
                     s = s or {}
                     s["export_capabilities"] = caps
                     s["export_problems"] = caps["reasons"]["gguf_qwen2moe"]
@@ -4815,9 +5573,18 @@ class Handler(BaseHTTPRequestHandler):
                        json.dumps({"ok": ok, "action": action, "message": msg}).encode(),
                        "application/json")
         elif self.path.startswith("/blueprint"):
-            from blueprint import (blueprint_from_form, compile_blueprint,
-                                   delete_blueprint, load_blueprint,
-                                   new_blueprint, save_blueprint)
+            from blueprint import (apply_quick_tuning, blueprint_from_form,
+                                   compile_blueprint, delete_blueprint,
+                                   load_blueprint, new_blueprint,
+                                   project_quick_tuning, save_blueprint)
+
+            def with_quick_tuning(out, bp):
+                try:
+                    out["quick_tuning"] = project_quick_tuning(bp)
+                except (ValueError, TypeError, KeyError):
+                    pass
+                return out
+
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(length) or b"{}")
@@ -4825,17 +5592,36 @@ class Handler(BaseHTTPRequestHandler):
                 req = {}
             action = req.get("action", "compile")
             try:
-                if action == "compile":
+                if action in ("compile", "validate"):
                     out = compile_blueprint(req.get("blueprint") or {})
-                elif action == "from-form":
+                    if req.get("blueprint"):
+                        with_quick_tuning(out, req.get("blueprint"))
+                elif action == "project":
+                    bp = req.get("blueprint") or {}
+                    out = {"ok": True, "quick_tuning": project_quick_tuning(bp)}
+                elif action in ("from-form", "synthesize"):
                     bp = blueprint_from_form(req.get("settings") or {})
                     out = compile_blueprint(bp)
                     out["blueprint"] = bp
+                    with_quick_tuning(out, bp)
+                elif action == "apply-form":
+                    applied = apply_quick_tuning(
+                        req.get("blueprint") or {},
+                        req.get("settings") or {},
+                        rebase=req.get("rebase") or "keep",
+                    )
+                    bp = applied["blueprint"]
+                    out = compile_blueprint(bp)
+                    out["blueprint"] = bp
+                    out["notices"] = applied["notices"]
+                    out["preset_changed"] = applied["preset_changed"]
+                    with_quick_tuning(out, bp)
                 elif action == "new":
                     bp = new_blueprint(req.get("name") or "ssd-blueprint",
                                        req.get("preset") or "spec32")
                     out = compile_blueprint(bp)
                     out["blueprint"] = bp
+                    with_quick_tuning(out, bp)
                 elif action == "save":
                     path = save_blueprint(req.get("blueprint") or {})
                     out = {"ok": True, "path": str(path),
@@ -4844,6 +5630,7 @@ class Handler(BaseHTTPRequestHandler):
                     bp = load_blueprint(req.get("name") or "")
                     out = {"ok": True, "blueprint": bp,
                            "message": f"loaded {bp['name']}"}
+                    with_quick_tuning(out, bp)
                 elif action == "delete":
                     ok = delete_blueprint(req.get("name") or "")
                     out = {"ok": ok,

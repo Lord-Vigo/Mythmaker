@@ -6,6 +6,7 @@ given input and ``COMPILER_VERSION``; the result carries the model config, graph
 plan, summary, export capabilities, and a fingerprint.
 """
 
+import copy
 import hashlib
 import json
 import os
@@ -27,6 +28,10 @@ from graph_plan import (GRAPH_PLAN_VERSION, MAX_BLOCK_STACK_FAN_IN,
 from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS,
                      ARCH_STRINGS, ARCH_ZERO_OK, PRESETS, build_config,
                      resolve_mixer_plan, summarize_config, validate_arch)
+from runnable_spec import (blockers_for_config, build_runnable_spec,
+                           compiled_cache_from_spec, module_plan_from_config)
+from typed_ir import (FORWARD_NODE_TYPES, FORWARD_REGISTRY,
+                      lower_component_plan, lower_typed_ir)
 
 BLUEPRINT_VERSION = 1
 LEGACY_IR_VERSION = 0
@@ -140,6 +145,29 @@ OP_REGISTRY = {
         "Routed MoE", "Shared Expert", "Big Experts",
         "Norm/RoPE/Export Semantics", "SSD Locality")},
 }
+
+
+def _forward_value_type(port) -> str:
+    if port.role == "aux" or port.type.rank == 0:
+        return "aux_scalar"
+    return "activation"
+
+
+def _forward_node_spec(spec) -> NodeSpec:
+    return NodeSpec(
+        spec.op,
+        inputs=tuple(PortSpec(p.name, "in", _forward_value_type(p),
+                              repeatable=p.repeatable)
+                     for p in spec.inputs),
+        outputs=tuple(PortSpec(p.name, "out", _forward_value_type(p),
+                               repeatable=p.repeatable)
+                      for p in spec.outputs),
+        config_types=dict(spec.config_types),
+    )
+
+
+OP_REGISTRY.update(
+    {op: _forward_node_spec(spec) for op, spec in FORWARD_REGISTRY.items()})
 OP_ALIASES = {
     "preset": "Preset/Base",
     "export": "Export Target",
@@ -162,11 +190,26 @@ OP_ALIASES = {
     "block": "Transformer Block",
     "transformer_block": "Transformer Block",
     "block_stack": "Block Stack",
+    "boundary_input": "Boundary Input",
+    "boundary_output": "Boundary Output",
+    "embedding": "Embedding",
+    "norm": "Norm",
+    "attention_core": "Attention Core",
+    "ssm_mixer": "SSM Mixer",
+    "parallel_core": "Parallel Mixer Core",
+    "routed_moe_ffn": "Routed MoE FFN",
+    "residual_add": "Residual Add",
+    "gate": "Gate",
+    "lm_head": "LM Head",
+    "transformer_block_template": "Transformer Block Template",
+    "block_repeat": "Block Repeat",
+    **{f"op_{op[3:].lower().replace(' ', '_')}": op
+       for op in FORWARD_REGISTRY if op.startswith("Op ")},
 }
 CONFIG_NODE_TYPES = {op for op, spec in OP_REGISTRY.items()
                      if spec.lowers_to_arch}
 GRAPH_NODE_TYPES = {"Attention Mixer", "Mamba Mixer", "Parallel Mixer",
-                    "Transformer Block", "Block Stack"}
+                    "Transformer Block", "Block Stack"} | FORWARD_NODE_TYPES
 ALL_NODE_TYPES = set(OP_REGISTRY)
 
 
@@ -328,19 +371,21 @@ def normalize_blueprint(data) -> dict:
     viewport = data.get("viewport", {})
     if not isinstance(viewport, dict):
         raise ValueError("viewport must be an object")
-    return {
+    result = dict(data)
+    result.update({
         "blueprint_version": BLUEPRINT_VERSION,
         "ir_version": ir_version,
         "id": str(data.get("id") or f"bp-{_digest(data)[:12]}"),
         "name": name,
         "base_preset": preset,
         "nodes": nodes,
-        "edges": edges,
-        "viewport": viewport,
-        "metadata": metadata,
-        "train_settings": train_settings,
+        "edges": [dict(edge) for edge in edges],
+        "viewport": dict(viewport),
+        "metadata": dict(metadata),
+        "train_settings": dict(train_settings),
         "compiled": data.get("compiled") if isinstance(data.get("compiled"), dict) else {},
-    }
+    })
+    return result
 
 
 def _node_overrides(blueprint: dict) -> dict:
@@ -680,6 +725,24 @@ def compile_blueprint(data) -> dict:
         except (KeyError, ValueError, TypeError) as exc:
             errors.append(str(exc))
 
+    typed_ir = None
+    component_plan = None
+    if not errors and cfg is not None and graph.ir_version >= IR_VERSION:
+        typed_ir, typed_errors = lower_typed_ir(
+            blueprint, graph, cfg, module_plan=graph_plan)
+        if typed_errors:
+            errors.extend(typed_errors)
+            graph_plan = None
+            typed_ir = None
+        else:
+            component_plan, component_errors = lower_component_plan(
+                graph, typed_ir, cfg)
+            if component_errors:
+                errors.extend(component_errors)
+                graph_plan = None
+                typed_ir = None
+                component_plan = None
+
     summary = None
     if cfg is not None:
         try:
@@ -708,18 +771,33 @@ def compile_blueprint(data) -> dict:
     }
     fingerprint_input = _semantic_fingerprint_input(
         blueprint, arch, settings, graph_plan)
-    compiled = {
-        "arch_overrides": arch,
-        "train_settings": settings,
-        "summary": summary,
-        "config": summary.get("config") if summary else None,
-        "graph": graph_summary,
-        "graph_plan": graph_plan,
-        "warnings": warnings,
-        "errors": errors,
-        "export_capabilities": capabilities,
-        "fingerprint": _digest(fingerprint_input),
-    }
+    module_plan = (module_plan_from_config(cfg, summary)
+                   if cfg is not None else None)
+    if typed_ir is not None:
+        typed_ir = {**typed_ir, "module_plan": module_plan}
+    spec = build_runnable_spec(
+        config=summary.get("config") if summary else None,
+        summary=summary,
+        module_plan=module_plan,
+        capabilities=capabilities,
+        blockers=blockers_for_config(cfg, errors),
+        fingerprint=_digest(fingerprint_input),
+        errors=errors,
+        warnings=warnings,
+        typed_ir=typed_ir,
+        component_plan=component_plan,
+        blueprint_version=BLUEPRINT_VERSION,
+        ir_version=graph.ir_version,
+        compiler_version=COMPILER_VERSION,
+        graph_plan_version=GRAPH_PLAN_VERSION,
+    )
+    compiled = compiled_cache_from_spec(
+        spec,
+        arch_overrides=arch,
+        train_settings=settings,
+        graph=graph_summary,
+        graph_plan=graph_plan,
+    )
     return {
         "ok": not errors,
         "errors": errors,
@@ -728,10 +806,33 @@ def compile_blueprint(data) -> dict:
     }
 
 
-def blueprint_from_form(form: dict) -> dict:
-    preset = str(form.get("preset") or "spec32")
-    blueprint = new_blueprint(str(form.get("name") or f"{preset}-blueprint"),
-                              preset)
+def blueprint_from_preset(name: str, base_preset: str,
+                          overrides: dict | None = None,
+                          train_settings: dict | None = None) -> dict:
+    """Synthesize a canonical Blueprint from a Preset plus overrides.
+
+    Preset files are read-only; the returned document carries ``base_preset``,
+    a single ``Core`` config node with the overrides, and
+    ``train_settings.block_size``. It is deterministic apart from its generated
+    id and creation timestamps.
+    """
+    blueprint = new_blueprint(name, base_preset)
+    arch = validate_arch(dict(overrides or {}))
+    for node in blueprint["nodes"]:
+        if node["type"] == "Core":
+            node["config"] = arch
+            break
+    settings = {}
+    raw_settings = dict(train_settings or {})
+    if raw_settings.get("block_size") not in (None, ""):
+        settings["block_size"] = int(raw_settings["block_size"])
+    blueprint["train_settings"] = settings
+    result = compile_blueprint(blueprint)
+    blueprint["compiled"] = result["compiled"]
+    return blueprint
+
+
+def _form_arch_overrides(form: dict) -> dict:
     core = {}
     for key in ARCH_INPUT_KEYS:
         value = form.get(key)
@@ -745,14 +846,139 @@ def blueprint_from_form(form: dict) -> dict:
             core[key] = str(value)
         else:
             core[key] = int(value)
-    blueprint["nodes"][1]["config"] = core
+    return core
+
+
+def blueprint_from_form(form: dict) -> dict:
+    preset = str(form.get("preset") or "spec32")
+    core = _form_arch_overrides(form)
     training = {}
     if form.get("block_size") not in (None, ""):
         training["block_size"] = int(form["block_size"])
-    blueprint["train_settings"] = training
-    result = compile_blueprint(blueprint)
-    blueprint["compiled"] = result["compiled"]
-    return blueprint
+    return blueprint_from_preset(
+        str(form.get("name") or f"{preset}-blueprint"), preset, core, training)
+
+
+_QUICK_TUNING_READ_ONLY = frozenset({"name", "id", "compiled"})
+_QUICK_TUNING_WRITE = frozenset(
+    {"preset", "base_preset", "block_size", *ARCH_INPUT_KEYS})
+
+
+def _find_node(blueprint: dict, node_type: str) -> dict | None:
+    return next((node for node in blueprint.get("nodes", [])
+                 if node.get("type") == node_type), None)
+
+
+def _ensure_node(blueprint: dict, node_type: str, node_id: str) -> dict:
+    node = _find_node(blueprint, node_type)
+    if node is not None:
+        return node
+    existing = {raw.get("id") for raw in blueprint.get("nodes", [])}
+    unique = node_id
+    suffix = 2
+    while unique in existing:
+        unique = f"{node_id}-{suffix}"
+        suffix += 1
+    node = {"id": unique, "type": node_type, "config": {}}
+    blueprint.setdefault("nodes", []).append(node)
+    return node
+
+
+def project_quick_tuning(doc: dict) -> dict:
+    """Project the coarse Quick Tuning knob subset from a canonical Blueprint.
+
+    Returns only the preset (document + ``Preset/Base`` node), the ``Core``
+    node's ``ARCH_INPUT_KEYS`` overrides, and ``train_settings.block_size``,
+    plus read-only name/id/compiled metadata. Topology, other nodes, run
+    settings, viewport, and unknown fields are deliberately excluded.
+    """
+    blueprint = normalize_blueprint(copy.deepcopy(doc))
+    core = _find_node(blueprint, "Core")
+    preset_node = _find_node(blueprint, "Preset/Base")
+    preset_config = (preset_node or {}).get("config") or {}
+    projection = {
+        "name": blueprint["name"],
+        "id": blueprint["id"],
+        "base_preset": blueprint["base_preset"],
+        "preset": preset_config.get("preset", blueprint["base_preset"]),
+        "compiled": copy.deepcopy(blueprint.get("compiled") or {}),
+    }
+    core_config = (core or {}).get("config") or {}
+    for key in ARCH_INPUT_KEYS:
+        if key in core_config and core_config[key] not in (None, ""):
+            projection[key] = copy.deepcopy(core_config[key])
+    block_size = (blueprint.get("train_settings") or {}).get("block_size")
+    if block_size not in (None, ""):
+        projection["block_size"] = block_size
+    return projection
+
+
+def apply_quick_tuning(doc: dict, form: dict, *,
+                       rebase: str = "keep") -> dict:
+    """Patch a Quick Tuning form into an open canonical Blueprint.
+
+    Returns ``{blueprint, notices, preset_changed, rebase}``. The input is never
+    mutated: the projected subset is upserted onto a copy of the document while
+    topology, edges, non-subset config, metadata, unknown fields, and other run
+    settings are preserved. The derived ``compiled`` cache is refreshed exactly
+    as the save/load path does. Form keys outside the Quick Tuning subset are
+    ignored and reported in ``notices``.
+
+    ``rebase="keep"`` keeps existing explicit overrides across a preset change;
+    ``rebase="collapse"`` drops overrides (existing or from the form) that equal
+    the new preset's default value.
+    """
+    if rebase not in ("keep", "collapse"):
+        raise ValueError("rebase must be 'keep' or 'collapse'")
+    if not isinstance(form, dict):
+        raise ValueError("quick tuning form must be an object")
+    blueprint = normalize_blueprint(copy.deepcopy(doc))
+    notices = []
+    for key in form:
+        if key in _QUICK_TUNING_WRITE or key in _QUICK_TUNING_READ_ONLY:
+            continue
+        notices.append(f"{key}: outside Quick Tuning subset (ignored)")
+
+    requested = form.get("preset", form.get("base_preset"))
+    if requested in (None, ""):
+        requested = blueprint["base_preset"]
+    requested = str(requested)
+    if requested not in PRESETS:
+        raise ValueError(f"unknown preset: {requested}")
+    old_preset = blueprint["base_preset"]
+    preset_changed = requested != old_preset
+
+    preset_node = _ensure_node(blueprint, "Preset/Base", "preset")
+    preset_node.setdefault("config", {})["preset"] = requested
+    blueprint["base_preset"] = requested
+
+    core = _ensure_node(blueprint, "Core", "core")
+    config = dict(core.get("config") or {})
+    config.update(_form_arch_overrides(form))
+    if rebase == "collapse":
+        defaults = PRESETS[requested]
+        for key in list(config):
+            if (key in ARCH_INPUT_KEYS and key in defaults
+                    and config[key] == defaults[key]):
+                del config[key]
+    core["config"] = config
+
+    if "block_size" in form:
+        settings = dict(blueprint.get("train_settings") or {})
+        value = form["block_size"]
+        if value in (None, ""):
+            settings.pop("block_size", None)
+        else:
+            settings["block_size"] = int(value)
+        blueprint["train_settings"] = settings
+
+    _refresh_compiled(blueprint)
+    return {
+        "blueprint": blueprint,
+        "notices": notices,
+        "preset_changed": preset_changed,
+        "rebase": rebase,
+    }
 
 
 def save_blueprint(blueprint: dict, root: Path | str | None = None) -> Path:

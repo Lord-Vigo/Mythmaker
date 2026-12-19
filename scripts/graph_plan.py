@@ -10,8 +10,9 @@ UI_GRAPH_EDGE_LIMIT = 2048
 
 _GRAPH_PLAN_KEYS = {"version", "layers"}
 _GRAPH_LAYER_KEYS = {"mixer", "combine"}
-_GRAPH_BLOCKER = ("graph-defined models are checkpoint-only until a target "
-                  "adapter supports the graph plan")
+GRAPH_MODULE_PLAN_BLOCKER = ("graph-defined models are checkpoint-only until "
+                             "a target adapter supports the graph plan")
+_GRAPH_BLOCKER = GRAPH_MODULE_PLAN_BLOCKER
 
 
 def validate_graph_schema_version(value) -> int:

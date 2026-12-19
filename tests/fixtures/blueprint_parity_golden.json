@@ -1,0 +1,1491 @@
+{
+  "schema": 1,
+  "presets": {
+    "demo": {
+      "ok": true,
+      "fingerprint": "f6be8e763dd58e5263f34949a8682af6ac4bbe803ea91667a2f1e79967e660ad",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "dense-gpt2-demo": {
+      "ok": true,
+      "fingerprint": "e59d5ede6f16de3c3f07196102931a406c8b2018c272b511befda7408d8b0f0c",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": true,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='dense_attention' has no qwen2moe layout: only moe_attention is exportable",
+            "qwen2moe requires position_type='rope': learned positions have no qwen2moe tensor layout",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [],
+          "gguf_qwen2_dense": [
+            "dense_target='gpt2' is not qwen2",
+            "dense_target='qwen2' requires position_type='rope'",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='dense_attention' has no GPT-2 MoE GGUF layout",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "dense-qwen2-demo": {
+      "ok": true,
+      "fingerprint": "13375204eecfdcfcb4864be13f86277e92bd661f860bda0c9c37b98cc44121a7",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": true,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='dense_attention' has no qwen2moe layout: only moe_attention is exportable",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "dense_target='qwen2' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [],
+          "gguf_gpt2moe": [
+            "model_family='dense_attention' has no GPT-2 MoE GGUF layout",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "hybrid-demo": {
+      "ok": true,
+      "fingerprint": "4c884613027a3302ec2d015e45b2666c0447d44c8dd8e7ac8e0e1b9c12e84ba2",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='moe_hybrid_mamba' has no qwen2moe layout: only moe_attention is exportable",
+            "mixer_type='hybrid' has no qwen2moe/GGUF tensor layout: Mamba/hybrid/parallel checkpoints are PyTorch-only",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for attention-only export",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_hybrid_mamba' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "mixer_type='hybrid' has no GPT-2 GGUF tensor layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_hybrid_mamba' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "mixer_type='hybrid' has no qwen2 GGUF tensor layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='moe_hybrid_mamba' has no GPT-2 MoE GGUF layout",
+            "mixer_type='hybrid' has no GPT-2 MoE GGUF tensor layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "model_family='moe_hybrid_mamba' has no HF safetensors layout",
+            "dense_target='' must be qwen2 or gpt2",
+            "mixer_type='hybrid' has no HF safetensors layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "mamba-demo": {
+      "ok": true,
+      "fingerprint": "c3e6d3be86e679e3f17352e715b1fb41f81e2ff24d91ffab45640e66fee9de2e",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='moe_hybrid_mamba' has no qwen2moe layout: only moe_attention is exportable",
+            "mixer_type='mamba' has no qwen2moe/GGUF tensor layout: Mamba/hybrid/parallel checkpoints are PyTorch-only",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_hybrid_mamba' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "mixer_type='mamba' has no GPT-2 GGUF tensor layout",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_hybrid_mamba' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "mixer_type='mamba' has no qwen2 GGUF tensor layout",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='moe_hybrid_mamba' has no GPT-2 MoE GGUF layout",
+            "mixer_type='mamba' has no GPT-2 MoE GGUF tensor layout",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "model_family='moe_hybrid_mamba' has no HF safetensors layout",
+            "dense_target='' must be qwen2 or gpt2",
+            "mixer_type='mamba' has no HF safetensors layout"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "parallel-demo": {
+      "ok": true,
+      "fingerprint": "d9591ba43135cfe28c89299525efe37b2a906d66ec677439919c597c1a5340d1",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='moe_hybrid_mamba' has no qwen2moe layout: only moe_attention is exportable",
+            "mixer_type='parallel' has no qwen2moe/GGUF tensor layout: Mamba/hybrid/parallel checkpoints are PyTorch-only",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_hybrid_mamba' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "mixer_type='parallel' has no GPT-2 GGUF tensor layout",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_hybrid_mamba' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "mixer_type='parallel' has no qwen2 GGUF tensor layout",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='moe_hybrid_mamba' has no GPT-2 MoE GGUF layout",
+            "mixer_type='parallel' has no GPT-2 MoE GGUF tensor layout",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "model_family='moe_hybrid_mamba' has no HF safetensors layout",
+            "dense_target='' must be qwen2 or gpt2",
+            "mixer_type='parallel' has no HF safetensors layout"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "spec": {
+      "ok": true,
+      "fingerprint": "2444641ca3609c06b7c988577f67c5fb6cd2f49d401aaf8674c2d0ae7f884c45",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "spec32": {
+      "ok": true,
+      "fingerprint": "8201ecadaf802fecff15603d392a2810274f7f51c5db6b6ef3f2024637f110fe",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "spec8": {
+      "ok": true,
+      "fingerprint": "658905b33026735bcfea229aecd3db3454b45d231af54ef5bdf05d8bea17fe8e",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "qwen2moe has exactly 1 shared expert, model has 2"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)",
+            "GPT-2 MoE has exactly 1 shared expert, model has 2"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "qwen2moe has exactly 1 shared expert, model has 2"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "ssd": {
+      "ok": true,
+      "fingerprint": "4ccea67d04266e63180026ddbb611a6bdbf6099559bc54a0a9cfc46d56718c7b",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": true,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "ssd-big": {
+      "ok": true,
+      "fingerprint": "3fac7eec7d4d45301e57282d79d134ed5afe47218a24ce3b23415c9a6ae909c5",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": true,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "template-dense-gpt2": {
+      "ok": true,
+      "fingerprint": "a4818ee16247c33a4d620ff9cdcbb52a605972f62a884204ac56f154f277e487",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": true,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='dense_attention' has no qwen2moe layout: only moe_attention is exportable",
+            "qwen2moe requires position_type='rope': learned positions have no qwen2moe tensor layout",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [],
+          "gguf_qwen2_dense": [
+            "dense_target='gpt2' is not qwen2",
+            "dense_target='qwen2' requires position_type='rope'",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='dense_attention' has no GPT-2 MoE GGUF layout",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "template-dense-qwen2": {
+      "ok": true,
+      "fingerprint": "d09ae6b9215bf1139aa0413be53c43c94746b1bfb806560993fd2f1f61e28fcc",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": true,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='dense_attention' has no qwen2moe layout: only moe_attention is exportable",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "dense_target='qwen2' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [],
+          "gguf_gpt2moe": [
+            "model_family='dense_attention' has no GPT-2 MoE GGUF layout",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "template-moe-attention": {
+      "ok": true,
+      "fingerprint": "4630453c98896487bccd9b8c8373c8231559f6d2679e2c7683b3354e01ceb066",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "template-moe-hybrid": {
+      "ok": true,
+      "fingerprint": "1be85a29f17004cac478eaa3a1d9d3848b678da6ca05fa4566446e1623fea055",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='moe_hybrid_mamba' has no qwen2moe layout: only moe_attention is exportable",
+            "mixer_type='hybrid' has no qwen2moe/GGUF tensor layout: Mamba/hybrid/parallel checkpoints are PyTorch-only",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for attention-only export",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_hybrid_mamba' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "mixer_type='hybrid' has no GPT-2 GGUF tensor layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_hybrid_mamba' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "mixer_type='hybrid' has no qwen2 GGUF tensor layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='moe_hybrid_mamba' has no GPT-2 MoE GGUF layout",
+            "mixer_type='hybrid' has no GPT-2 MoE GGUF tensor layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "model_family='moe_hybrid_mamba' has no HF safetensors layout",
+            "dense_target='' must be qwen2 or gpt2",
+            "mixer_type='hybrid' has no HF safetensors layout",
+            "mixer_pattern='AMAMAMAM' is checkpoint-only; clear it for export"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "template-moe-mamba": {
+      "ok": true,
+      "fingerprint": "f07e69e67d1b776f6e181ddc7beba5bb2e64d91ca4ba5748210093607d728175",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='moe_hybrid_mamba' has no qwen2moe layout: only moe_attention is exportable",
+            "mixer_type='mamba' has no qwen2moe/GGUF tensor layout: Mamba/hybrid/parallel checkpoints are PyTorch-only",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_hybrid_mamba' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "mixer_type='mamba' has no GPT-2 GGUF tensor layout",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_hybrid_mamba' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "mixer_type='mamba' has no qwen2 GGUF tensor layout",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='moe_hybrid_mamba' has no GPT-2 MoE GGUF layout",
+            "mixer_type='mamba' has no GPT-2 MoE GGUF tensor layout",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "model_family='moe_hybrid_mamba' has no HF safetensors layout",
+            "dense_target='' must be qwen2 or gpt2",
+            "mixer_type='mamba' has no HF safetensors layout"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "template-moe-parallel": {
+      "ok": true,
+      "fingerprint": "1170d46d662e78f5048444caf680a89ff39dcf58eff88e86d9dc848334f44ed4",
+      "graph_plan": null,
+      "arch_overrides": {},
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='moe_hybrid_mamba' has no qwen2moe layout: only moe_attention is exportable",
+            "mixer_type='parallel' has no qwen2moe/GGUF tensor layout: Mamba/hybrid/parallel checkpoints are PyTorch-only",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_hybrid_mamba' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "mixer_type='parallel' has no GPT-2 GGUF tensor layout",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_hybrid_mamba' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "mixer_type='parallel' has no qwen2 GGUF tensor layout",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='moe_hybrid_mamba' has no GPT-2 MoE GGUF layout",
+            "mixer_type='parallel' has no GPT-2 MoE GGUF tensor layout",
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "model_family='moe_hybrid_mamba' has no HF safetensors layout",
+            "dense_target='' must be qwen2 or gpt2",
+            "mixer_type='parallel' has no HF safetensors layout"
+          ]
+        }
+      },
+      "errors": []
+    }
+  },
+  "legacy_v1_blueprints": {
+    "missing_ir_version_ssd": {
+      "blueprint": {
+        "blueprint_version": 1,
+        "id": "bp-85ccbe83f284",
+        "name": "legacy-ssd",
+        "base_preset": "ssd",
+        "nodes": [
+          {
+            "id": "preset",
+            "type": "Preset/Base",
+            "config": {
+              "preset": "ssd"
+            },
+            "position": {
+              "x": 40,
+              "y": 40
+            }
+          },
+          {
+            "id": "core",
+            "type": "Core",
+            "config": {},
+            "position": {
+              "x": 320,
+              "y": 40
+            }
+          },
+          {
+            "id": "export",
+            "type": "Export Target",
+            "config": {
+              "targets": [
+                "checkpoint_pt"
+              ]
+            },
+            "position": {
+              "x": 600,
+              "y": 40
+            }
+          }
+        ],
+        "edges": [],
+        "viewport": {
+          "x": 0,
+          "y": 0,
+          "zoom": 1.0
+        },
+        "metadata": {
+          "created_at": 1797047349.697957,
+          "updated_at": 1797047349.697957,
+          "author": null
+        },
+        "train_settings": {},
+        "compiled": {}
+      },
+      "ok": true,
+      "fingerprint": "454b16ff41bb1a8eb9e4aaeb44de678ac2b77d55f87730427e4d21d46c7048bd",
+      "graph_ir_version": 0,
+      "arch_overrides": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": true,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    },
+    "ir_version_0_demo": {
+      "blueprint": {
+        "blueprint_version": 1,
+        "ir_version": 0,
+        "id": "bp-9eccbfde433a",
+        "name": "legacy0-demo",
+        "base_preset": "demo",
+        "nodes": [
+          {
+            "id": "preset",
+            "type": "Preset/Base",
+            "config": {
+              "preset": "demo"
+            },
+            "position": {
+              "x": 40,
+              "y": 40
+            }
+          },
+          {
+            "id": "core",
+            "type": "Core",
+            "config": {},
+            "position": {
+              "x": 320,
+              "y": 40
+            }
+          },
+          {
+            "id": "export",
+            "type": "Export Target",
+            "config": {
+              "targets": [
+                "checkpoint_pt"
+              ]
+            },
+            "position": {
+              "x": 600,
+              "y": 40
+            }
+          }
+        ],
+        "edges": [],
+        "viewport": {
+          "x": 0,
+          "y": 0,
+          "zoom": 1.0
+        },
+        "metadata": {
+          "created_at": 1797047349.7938237,
+          "updated_at": 1797047349.7938237,
+          "author": null
+        },
+        "train_settings": {},
+        "compiled": {}
+      },
+      "ok": true,
+      "fingerprint": "f8a774a4364da6390bb3616348b248d408f52c9bacd555ceb9cc0bb5eb2d00a9",
+      "graph_ir_version": 0,
+      "arch_overrides": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)",
+            "head_dim*n_heads (64*12) must equal d_model (1024)"
+          ]
+        }
+      },
+      "errors": []
+    },
+    "ir_version_1_graph_rejected": {
+      "blueprint": {
+        "blueprint_version": 1,
+        "ir_version": 1,
+        "id": "bp-47594367fe16",
+        "name": "legacy1-graph",
+        "base_preset": "demo",
+        "nodes": [
+          {
+            "id": "preset",
+            "type": "Preset/Base",
+            "config": {
+              "preset": "demo"
+            },
+            "position": {
+              "x": 40,
+              "y": 40
+            }
+          },
+          {
+            "id": "core",
+            "type": "Core",
+            "config": {},
+            "position": {
+              "x": 320,
+              "y": 40
+            }
+          },
+          {
+            "id": "export",
+            "type": "Export Target",
+            "config": {
+              "targets": [
+                "checkpoint_pt"
+              ]
+            },
+            "position": {
+              "x": 600,
+              "y": 40
+            }
+          },
+          {
+            "id": "attn",
+            "type": "Attention Mixer",
+            "config": {}
+          },
+          {
+            "id": "b0",
+            "type": "Transformer Block",
+            "config": {
+              "index": 0
+            }
+          },
+          {
+            "id": "stack",
+            "type": "Block Stack",
+            "config": {}
+          }
+        ],
+        "edges": [
+          {
+            "from_node": "attn",
+            "from_port": "mixer",
+            "to_node": "b0",
+            "to_port": "mixer"
+          },
+          {
+            "from_node": "b0",
+            "from_port": "block",
+            "to_node": "stack",
+            "to_port": "blocks"
+          }
+        ],
+        "viewport": {
+          "x": 0,
+          "y": 0,
+          "zoom": 1.0
+        },
+        "metadata": {
+          "created_at": 1797047349.816669,
+          "updated_at": 1797047349.816669,
+          "author": null
+        },
+        "train_settings": {},
+        "compiled": {}
+      },
+      "ok": false,
+      "fingerprint": "d7a1472f244528bb455dfba02bd2db07e545c8e8f2080caa190f3feb62df9fd9",
+      "graph_ir_version": 1,
+      "errors": [
+        "node 'attn': graph op 'Attention Mixer' requires ir_version 2",
+        "node 'b0': graph op 'Transformer Block' requires ir_version 2",
+        "node 'stack': graph op 'Block Stack' requires ir_version 2",
+        "edge source node 'attn' is unknown",
+        "edge source node 'b0' is unknown"
+      ]
+    },
+    "missing_ir_version_with_overrides": {
+      "blueprint": {
+        "blueprint_version": 1,
+        "id": "bp-5c08e3193ddf",
+        "name": "legacy-form",
+        "base_preset": "ssd",
+        "nodes": [
+          {
+            "id": "preset",
+            "type": "Preset/Base",
+            "config": {
+              "preset": "ssd"
+            },
+            "position": {
+              "x": 40,
+              "y": 40
+            }
+          },
+          {
+            "id": "core",
+            "type": "Core",
+            "config": {
+              "d_model": 512,
+              "n_layer": 4,
+              "n_heads": 8,
+              "head_dim": 64,
+              "rms_norm": 1
+            },
+            "position": {
+              "x": 320,
+              "y": 40
+            }
+          },
+          {
+            "id": "export",
+            "type": "Export Target",
+            "config": {
+              "targets": [
+                "checkpoint_pt"
+              ]
+            },
+            "position": {
+              "x": 600,
+              "y": 40
+            }
+          }
+        ],
+        "edges": [],
+        "viewport": {
+          "x": 0,
+          "y": 0,
+          "zoom": 1.0
+        },
+        "metadata": {
+          "created_at": 1797047349.8167913,
+          "updated_at": 1797047349.8167913,
+          "author": null
+        },
+        "train_settings": {
+          "block_size": 128
+        },
+        "compiled": {}
+      },
+      "ok": true,
+      "fingerprint": "0ea4720b65cec66596d0d2b900e56cc4016680b69ca5eacbe4ec38357720cca0",
+      "graph_ir_version": 0,
+      "arch_overrides": {
+        "d_model": 512,
+        "n_layer": 4,
+        "n_heads": 8,
+        "head_dim": 64,
+        "rms_norm": true
+      },
+      "train_settings": {
+        "block_size": 128
+      },
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": true,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "errors": []
+    }
+  },
+  "quick_tuning_parity": {
+    "case_0": {
+      "form": {
+        "preset": "ssd",
+        "d_model": 512,
+        "n_layer": 4,
+        "n_heads": 8,
+        "head_dim": 64,
+        "rms_norm": 1,
+        "block_size": 128
+      },
+      "fingerprint": "131ebdb5fe3486ca866c59ea6a08cde2e694562e771aa83002cfdb18d4d823b6",
+      "matches_manual": true,
+      "arch_overrides": {
+        "d_model": 512,
+        "n_layer": 4,
+        "n_heads": 8,
+        "head_dim": 64,
+        "rms_norm": true
+      },
+      "train_settings": {
+        "block_size": 128
+      },
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": true,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "ok": true
+    },
+    "case_1": {
+      "form": {
+        "preset": "spec32",
+        "d_model": 1024,
+        "n_layer": 8,
+        "n_heads": 8,
+        "head_dim": 128,
+        "rms_norm": 0,
+        "block_size": 256
+      },
+      "fingerprint": "3daf0900a8209585dc82cbbcbc24a3723cac0dbc411a6a4b82e31b8621ba2119",
+      "matches_manual": true,
+      "arch_overrides": {
+        "d_model": 1024,
+        "n_layer": 8,
+        "n_heads": 8,
+        "head_dim": 128,
+        "rms_norm": false
+      },
+      "train_settings": {
+        "block_size": 256
+      },
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": false,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": [
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ]
+        }
+      },
+      "ok": true
+    },
+    "case_2": {
+      "form": {
+        "preset": "dense-gpt2-demo",
+        "d_model": 256,
+        "n_layer": 2,
+        "n_heads": 4,
+        "head_dim": 64,
+        "attn_out_bias": 1,
+        "block_size": 64
+      },
+      "fingerprint": "790b460e920dacb9ffc97a6d29b79959dc6bbcf2b0d7da5adcd33c4ac7d23498",
+      "matches_manual": true,
+      "arch_overrides": {
+        "d_model": 256,
+        "n_layer": 2,
+        "n_heads": 4,
+        "head_dim": 64,
+        "attn_out_bias": true
+      },
+      "train_settings": {
+        "block_size": 64
+      },
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": false,
+        "gguf_gpt": true,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [
+            "model_family='dense_attention' has no qwen2moe layout: only moe_attention is exportable",
+            "qwen2moe requires position_type='rope': learned positions have no qwen2moe tensor layout",
+            "LayerNorm is not representable: train with rms_norm=True (--rms-norm 1)",
+            "missing shared-expert gate: train with shared_expert_gate=True (--shared-expert-gate 1)",
+            "attention out-proj bias has no qwen2moe tensor: train with attn_out_bias=False (--attn-out-bias 0)",
+            "top-k weight renorm is not in llama.cpp qwen2moe: train with expert_renorm=False (--expert-renorm 0)"
+          ],
+          "gguf_gpt": [],
+          "gguf_qwen2_dense": [
+            "dense_target='gpt2' is not qwen2",
+            "dense_target='qwen2' requires position_type='rope'",
+            "dense qwen2 requires rms_norm=True (--rms-norm 1)",
+            "dense qwen2 requires attn_out_bias=False (--attn-out-bias 0)"
+          ],
+          "gguf_gpt2moe": [
+            "model_family='dense_attention' has no GPT-2 MoE GGUF layout",
+            "GPT-2 MoE requires shared_expert_gate=True (--shared-expert-gate 1)",
+            "GPT-2 MoE requires expert_renorm=False (--expert-renorm 0)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "ok": true
+    },
+    "case_3": {
+      "form": {
+        "preset": "ssd",
+        "shared_expert_gate": 1,
+        "expert_renorm": 0,
+        "top_k": 4,
+        "n_experts": 64
+      },
+      "fingerprint": "baa70a52bcd04b8f5e790880509b3f4c0f1284e5e35b7e01d7b8b08dc0f554fa",
+      "matches_manual": true,
+      "arch_overrides": {
+        "n_experts": 64,
+        "top_k": 4,
+        "shared_expert_gate": true,
+        "expert_renorm": false
+      },
+      "train_settings": {},
+      "export_capabilities": {
+        "trainable": true,
+        "resume_compatible": true,
+        "checkpoint_pt": true,
+        "gguf_qwen2moe": true,
+        "gguf_gpt": false,
+        "gguf_qwen2_dense": false,
+        "gguf_gpt2moe": false,
+        "hf_safetensors": true,
+        "reasons": {
+          "checkpoint_pt": [],
+          "gguf_qwen2moe": [],
+          "gguf_gpt": [
+            "model_family='moe_attention' has no dense GPT-2 GGUF layout",
+            "dense_target='' is not gpt2",
+            "dense_target='gpt2' requires position_type='learned'",
+            "dense GPT-2 requires rms_norm=False (--rms-norm 0)",
+            "dense GPT-2 requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "gguf_qwen2_dense": [
+            "model_family='moe_attention' has no dense qwen2 GGUF layout",
+            "dense_target='' is not qwen2"
+          ],
+          "gguf_gpt2moe": [
+            "GPT-2 MoE requires position_type='learned'",
+            "GPT-2 MoE requires rms_norm=False (--rms-norm 0)",
+            "GPT-2 MoE requires attn_out_bias=True (--attn-out-bias 1)"
+          ],
+          "hf_safetensors": []
+        }
+      },
+      "ok": true
+    }
+  }
+}

@@ -27,6 +27,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "models"))
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
 from exporters.registry import check_target, target_label, writer_for  # noqa: E402
+from runnable_spec import checkpoint_export_errors  # noqa: E402
 from moe_gpt import MoEGPT, MoEConfig  # noqa: E402
 
 CKPT_DIR = PROJECT_ROOT / "models" / "checkpoints"
@@ -98,6 +99,11 @@ def main():
         data_dir / "tokenizer.json"
 
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    export_errors = checkpoint_export_errors(ckpt)
+    if export_errors:
+        for msg in export_errors:
+            print(f"[fail] {msg}")
+        return 1
     cfg = MoEConfig(**ckpt["config"])
     if args.target:
         target = args.target

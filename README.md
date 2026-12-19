@@ -157,7 +157,7 @@ The dashboard checks architecture compatibility and reports blockers, but it doe
 
 ### Blueprints (Work in Progress)
 
-**Blueprints are Work in Progress.** The graph editor can create, edit, compile, save, load, and launch typed node graphs, with JSON source editing and a capability report. The visual canvas currently covers common nodes and drag/connect operations only; full operator configuration requires editing JSON. Graph-defined models are checkpoint-only until export adapters support graph plans, and “Train this blueprint” starts a fresh run using the Training tab's runtime settings.
+**Blueprints are Work in Progress.** The Blueprint editor v2 (canvas + inspector + JSON view of the same document) is the default Create > Blueprint path. Uncheck “Blueprint editor v2” in the Blueprint tab to roll back to the legacy editor (stored locally in the browser as `blueprint_editor_v2=0`). The editor can create, edit, compile, validate, save, load, and launch typed node graphs. Full operator configuration remains available through Advanced JSON. Graph-defined models are checkpoint-only until export adapters support graph plans, and “Train this blueprint” starts a fresh run using the Training tab's runtime settings.
 
 ## Command-line tools
 
@@ -225,6 +225,12 @@ Run everything through pytest:
 
 ```bash
 .venv/bin/python -m pytest
+```
+
+Single-command Blueprint migration parity/compat harness (G0 baseline, #62):
+
+```bash
+.venv/bin/python -m pytest -q tests/test_blueprint_parity_harness.py
 ```
 
 `tests/test_scripts.py` wraps the standalone checks in `scripts/test_*.py` and
