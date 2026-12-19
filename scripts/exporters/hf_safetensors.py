@@ -24,10 +24,16 @@ HF_REPOS = {"qwen2": "Qwen/Qwen2.5-0.5B", "gpt2": "gpt2"}
 
 
 def check_exportable(cfg) -> list[str]:
+    bad = []
+    try:
+        from graph_plan import graph_plan_blockers
+        bad.extend(graph_plan_blockers(cfg))
+    except Exception:
+        pass
     family = getattr(cfg, "model_family", "moe_attention")
     if family == "moe_attention":
-        return check_qwen2moe(cfg)
-    bad = []
+        bad.extend(check_qwen2moe(cfg))
+        return bad
     target = getattr(cfg, "dense_target", "")
     mixer = getattr(cfg, "mixer_type", "attention")
     pattern = getattr(cfg, "mixer_pattern", "")
