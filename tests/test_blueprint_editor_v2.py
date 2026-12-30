@@ -492,7 +492,8 @@ def test_node_cards_show_config_summary_without_losing_port_summaries():
     )
     assert '<span class="k">n_layer</span><span class="v" title="12">12</span>' in card
     assert "bp-v2-port-in" in card and "bp-v2-port-out" in card
-    assert "in: <span" in card and "out: <span" in card
+    assert 'class="bp-v2-port-row"' in card
+    assert 'class="bp-v2-port-col in"' in card and 'class="bp-v2-port-col out"' in card
     assert 'class="sub bp-v2-node-cfg-empty"' not in card
 
 

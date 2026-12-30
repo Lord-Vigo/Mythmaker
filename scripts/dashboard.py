@@ -1241,9 +1241,14 @@ PAGE = r"""<!DOCTYPE html>
   .bp-v2-kv { display:flex; gap:4px; align-items:baseline; min-width:0; }
   .bp-v2-kv .k { flex:0 0 auto; max-width:70px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .bp-v2-kv .v { min-width:0; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .bp-v2-port { cursor:pointer; padding:0 2px; border-radius:3px; }
+  .bp-v2-port-row { display:flex; justify-content:space-between; gap:10px; margin-top:8px; align-items:flex-end; }
+  .bp-v2-port-col { display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .bp-v2-port-col.out { align-items:flex-end; text-align:right; }
+  .bp-v2-port { cursor:pointer; padding:1px 2px; border-radius:3px; display:inline-flex; align-items:center; gap:4px; max-width:100%; }
   .bp-v2-port:hover { background:#22324a; color:var(--fg); }
-  .bp-v2-port.candidate { outline:1px solid #57a; }
+  .bp-v2-port-dot { width:8px; height:8px; border-radius:999px; border:1px solid #8fb3d9; background:#10131a; flex:0 0 auto; }
+  .bp-v2-port-out .bp-v2-port-dot { border-color:#8fd3a8; }
+  .bp-v2-port.candidate .bp-v2-port-dot { background:#57a; }
   .bp-v2-port.incompatible { opacity:0.35; }
   .bp-v2-inspector label { display:block; font-size:11px; color:var(--dim); margin-top:6px; }
   .bp-v2-inspector input, .bp-v2-inspector select, .bp-v2-inspector textarea { width:100%; }
@@ -4405,26 +4410,6 @@ function bpV2RenderCanvas() {
     if (fallback) { fallback.style.display = "none"; fallback.textContent = ""; }
     bpV2SetStatusMode(bpV2ShowJson ? "canvas+json" : "canvas");
   }
-  // edges
-  const posOf = (nodeId, port, isOut) => {
-    const node = nodes.find(n=>n.id===nodeId); const idx = nodes.indexOf(node);
-    const p = (node && node.position) || {x:40+(idx%4)*220,y:40+Math.floor(idx/4)*150};
-    const ports = bpNodePorts(node); const list = bpPortNames(isOut ? ports.outputs : ports.inputs);
-    const off = Math.max(0, list.indexOf(port)) * 14 + 34;
-    return {x:p.x + (isOut?190:0), y:p.y + off};
-  };
-  edges.forEach((edge, index) => {
-    const en = bpEdgeEndpoints(edge);
-    const a = posOf(en.from, en.fromPort, true); const b = posOf(en.to, en.toPort, false);
-    const valid = bpEdgeIsValid(edge);
-    const path = document.createElementNS("http://www.w3.org/2000/svg","path");
-    path.setAttribute("d", `M ${a.x} ${a.y} L ${b.x} ${b.y}`);
-    path.setAttribute("stroke", valid ? "#6ce" : "#f66");
-    path.setAttribute("stroke-width", "2");
-    path.setAttribute("fill","none");
-    if (!valid) path.setAttribute("stroke-dasharray","6 4");
-    edgesEl.appendChild(path);
-  });
   // nodes
   nodes.forEach((node, i) => {
     const pos = node.position || {x:40+(i%4)*220, y:40+Math.floor(i/4)*150};
@@ -4459,10 +4444,15 @@ function bpV2RenderCanvas() {
       const ph = bpV2PortHelp(p);
       const tip = bpV2HelpText(ph && (ph.short || ph.long), dir === "in" ? "Input port. Connect a compatible output here." : "Output port. Connect to a compatible input.");
       const cls = dir === "in" ? "bp-v2-port bp-v2-port-in" : "bp-v2-port bp-v2-port-out";
-      return `<span class="${cls} bp-v2-help-wrap" data-port="${esc(p)}" data-dir="${dir}" data-help="${esc(tip)}">${esc(p)}<span class="bp-tip" role="tooltip">${esc(tip)}</span></span>`;
+      const dot = `<span class="bp-v2-port-dot" aria-hidden="true"></span>`;
+      const label = `<span class="bp-v2-port-label">${esc(p)}</span>`;
+      const body = dir === "in" ? (dot + label) : (label + dot);
+      return `<span class="${cls} bp-v2-help-wrap" data-port="${esc(p)}" data-dir="${dir}" data-help="${esc(tip)}" tabindex="0" role="button">${body}<span class="bp-tip" role="tooltip">${esc(tip)}</span></span>`;
     };
-    html += `<div class="ports">in: ${ins.map(p=>portHtml(p,"in")).join(", ") || "-"}</div>`;
-    html += `<div class="ports">out: ${outs.map(p=>portHtml(p,"out")).join(", ") || "-"}</div>`;
+    html += `<div class="bp-v2-port-row">` +
+      `<div class="bp-v2-port-col in">${ins.length ? ins.map(p=>portHtml(p,"in")).join("") : '<span class="sub">no in</span>'}</div>` +
+      `<div class="bp-v2-port-col out">${outs.length ? outs.map(p=>portHtml(p,"out")).join("") : '<span class="sub">no out</span>'}</div>` +
+      `</div>`;
     card.innerHTML = html;
     // port click wiring
     card.querySelectorAll(".bp-v2-port").forEach(pel => {
@@ -4505,6 +4495,38 @@ function bpV2RenderCanvas() {
     };
     nodesEl.appendChild(card);
   });
+
+  const portAnchor = (nodeId, port, dir) => {
+    const card = nodesEl.querySelector(`[data-node-id="${CSS.escape(nodeId)}"]`);
+    const pel = card ? card.querySelector(`.bp-v2-port-${dir === "out" ? "out" : "in"}[data-port="${CSS.escape(port)}"] .bp-v2-port-dot`) : null;
+    if (card && pel) {
+      const cr = card.getBoundingClientRect();
+      const pr = pel.getBoundingClientRect();
+      const x = (pr.left - cr.left + pr.width / 2) + (parseFloat(card.style.left) || 0);
+      const y = (pr.top - cr.top + pr.height / 2) + (parseFloat(card.style.top) || 0);
+      return {x, y};
+    }
+    const node = nodes.find(n=>n.id===nodeId); const idx = Math.max(0, nodes.indexOf(node));
+    const p = (node && node.position) || {x:40+(idx%4)*220,y:40+Math.floor(idx/4)*150};
+    const ports = bpNodePorts(node); const list = bpPortNames(dir === "out" ? ports.outputs : ports.inputs);
+    const off = Math.max(0, list.indexOf(port));
+    return {x:p.x + (dir === "out" ? 190 : 0), y:p.y + 82 + (off * 20)};
+  };
+  edges.forEach((edge) => {
+    const en = bpEdgeEndpoints(edge);
+    const a = portAnchor(en.from, en.fromPort, "out");
+    const b = portAnchor(en.to, en.toPort, "in");
+    const valid = bpEdgeIsValid(edge);
+    const dx = Math.max(36, Math.abs(b.x - a.x) * 0.45);
+    const path = document.createElementNS("http://www.w3.org/2000/svg","path");
+    path.setAttribute("d", `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`);
+    path.setAttribute("stroke", valid ? "#6ce" : "#f66");
+    path.setAttribute("stroke-width", "2");
+    path.setAttribute("fill","none");
+    if (!valid) path.setAttribute("stroke-dasharray","6 4");
+    edgesEl.appendChild(path);
+  });
+
   bpV2ApplyWorldTransform();
 }
 function bpV2RenderEdgesOnly() {
