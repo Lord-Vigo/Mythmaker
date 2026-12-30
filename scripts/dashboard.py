@@ -4326,18 +4326,21 @@ function bpV2RenderInspector() {
   body.querySelectorAll(".bp-v2-cfg").forEach(inp => {
     inp.onchange = () => {
       const k = inp.dataset.k; const t = inp.dataset.t || "str"; let raw = inp.value;
-      bpV2EnsureHistoryBaseline();
-      node.config = node.config || {};
       try {
-        if (raw === "") { delete node.config[k]; }
-        else if (t === "int") node.config[k] = parseInt(raw,10);
-        else if (t === "float") node.config[k] = Number(raw);
-        else if (t === "bool") node.config[k] = raw === "true";
-        else if (t === "list[str]") node.config[k] = JSON.parse(raw);
-        else node.config[k] = raw;
+        let next;
+        let clear = false;
+        if (raw === "") { clear = true; }
+        else if (t === "int") { next = Number(raw); if (!Number.isFinite(next) || !Number.isInteger(next)) throw new Error("int"); }
+        else if (t === "float") { next = Number(raw); if (!Number.isFinite(next)) throw new Error("float"); }
+        else if (t === "bool") { next = raw === "true"; }
+        else if (t === "list[str]") { next = JSON.parse(raw); if (!Array.isArray(next)) throw new Error("list"); }
+        else { next = raw; }
+        bpV2EnsureHistoryBaseline();
+        node.config = node.config || {};
+        if (clear) delete node.config[k]; else node.config[k] = next;
         bpV2PushHistory("config");
         bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
-      } catch (e) { bpShow({ok:false,error:`invalid value for ${k}`}); }
+      } catch (e) { bpShow({ok:false,error:`invalid value for ${k}`}); bpV2RenderInspector(); }
     };
   });
 }
