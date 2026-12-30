@@ -1254,6 +1254,18 @@ PAGE = r"""<!DOCTYPE html>
   .bp-v2-badge { display:inline-block; padding:1px 5px; border-radius:8px; font-size:10px; border:1px solid var(--line); }
   .bp-v2-badge.err { color:var(--bad); border-color:#5a2a2d; }
   .bp-v2-badge.ok { color:var(--ok); border-color:#1e4a2d; }
+  .bp-v2-help-wrap { position:relative; }
+  .bp-tip { display:none; position:absolute; left:0; top:100%; z-index:20; width:240px; max-width:70vw; margin-top:4px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#111827; color:var(--fg); font-size:11px; line-height:1.35; box-shadow:0 4px 14px rgba(0,0,0,.35); white-space:normal; }
+  .bp-v2-help-wrap:hover .bp-tip, .bp-v2-help-wrap:focus .bp-tip, .bp-v2-help-wrap:focus-visible .bp-tip,
+  .bp-v2-help-icon:hover .bp-tip, .bp-v2-help-icon:focus .bp-tip, .bp-v2-help-icon:focus-visible .bp-tip { display:block; }
+  .bp-v2-item, .bp-v2-port { position:relative; }
+  .bp-v2-item .bp-tip { left:100%; top:0; margin-top:0; margin-left:6px; }
+  .bp-v2-help-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:6px; border:1px solid var(--line); border-radius:999px; color:var(--dim); font-size:10px; cursor:help; background:#0e1117; padding:0; }
+  .bp-v2-field-help { margin:2px 0 0; font-size:10px; color:var(--dim); line-height:1.35; }
+  .bp-v2-learn-more { margin-top:10px; border:1px solid #263043; border-radius:6px; padding:6px 8px; background:#0e1117; }
+  .bp-v2-learn-more summary { cursor:pointer; color:var(--fg); font-size:12px; }
+  .bp-v2-learn-more .body { padding:6px 0 0; font-size:11px; color:var(--dim); line-height:1.45; }
+  .bp-v2-learn-more .body p { margin:4px 0; }
   @media (max-width: 1100px) { .bp-v2-shell { grid-template-columns: 1fr; } .bp-v2-canvas-viewport { height:340px; } }
 
   .layout-pp { display: grid; grid-template-columns: 360px minmax(0,1fr);
@@ -3999,6 +4011,7 @@ const BP_V2_GROUPS = [
   {name: "Model/Layout", ops: ["Model Family", "Norm/RoPE/Export Semantics", "SSD Locality"]},
   {name: "Graph", ops: ["Transformer Block", "Block Stack", "Input"]},
 ];
+const BP_HELP = __BP_HELP_REGISTRY__;
 function bpV2AllOps() {
   const listed = new Set(BP_V2_GROUPS.flatMap(g => g.ops));
   const rest = Object.keys(BP_OP_PORTS || {}).filter(op => !listed.has(op)).sort();
@@ -4194,6 +4207,25 @@ function bpV2LoadJsonToDoc() {
   } catch (e) { bpShow({ok:false,error:"invalid blueprint JSON: " + e.message}); }
 }
 function bpV2SetStatusMode(text) { const s = el("bp_v2_status_mode"); if (s) s.textContent = "mode: " + text; }
+function bpV2HelpText(v, fallback) {
+  if (v === undefined || v === null || v === "") return fallback;
+  return String(v);
+}
+function bpV2NodeHelp(type) {
+  const nodes = (BP_HELP && BP_HELP.nodes) || {};
+  return nodes[type] || null;
+}
+function bpV2FieldHelp(type, key) {
+  const help = (BP_HELP && BP_HELP.fields) || {};
+  const byKey = help[key] || null;
+  const node = bpV2NodeHelp(type) || {};
+  const override = (node.fields || {})[key] || null;
+  return override || byKey;
+}
+function bpV2PortHelp(portName) {
+  const ports = (BP_HELP && BP_HELP.ports) || {};
+  return ports[portName] || null;
+}
 function bpV2NodeConfigSpec(node) {
   return (BP_CONFIG_SCHEMA && BP_CONFIG_SCHEMA[node.type]) || {};
 }
@@ -4220,7 +4252,10 @@ function bpV2RenderInspector() {
   const spec = bpV2NodeConfigSpec(node);
   const specKeys = Object.keys(spec);
   const unknownKeys = Object.keys(cfg).filter(k => !Object.prototype.hasOwnProperty.call(spec, k));
+  const nodeHelp = bpV2NodeHelp(node.type);
+  const nodeSummary = bpV2HelpText(nodeHelp && nodeHelp.summary, "No help available for this node type yet.");
   let html = `<div class="sub"><b>${esc(node.id)}</b> (${esc(node.type)})</div>`;
+  html += `<div class="sub" style="margin-top:4px">${esc(nodeSummary)}</div>`;
   html += `<label>id</label><input id="bp_v2_ins_id" value="${esc(node.id)}">`;
   html += `<label>type</label><input value="${esc(node.type)}" disabled>`;
   if (!specKeys.length && !unknownKeys.length) html += `<div class="sub" style="margin-top:6px">No config fields.</div>`;
@@ -4230,7 +4265,10 @@ function bpV2RenderInspector() {
     const has = Object.prototype.hasOwnProperty.call(cfg, k);
     const v = has ? cfg[k] : undefined;
     const shown = has ? bpV2ConfigDisplayValue(v) : "";
-    html += `<label>${esc(k)} <span class="sub">(${esc(t)}${has ? "" : ", unset"})</span></label>`;
+    const fh = bpV2FieldHelp(node.type, k);
+    const fShort = bpV2HelpText(fh && (fh.short || fh.long), "No help available for this field yet.");
+    html += `<label>${esc(k)} <span class="sub">(${esc(t)}${has ? "" : ", unset"})</span><button type="button" class="bp-v2-help-icon" aria-label="Help for ${esc(k)}: ${esc(fShort)}">?<span class="bp-tip" role="tooltip">${esc(fShort)}</span></button></label>`;
+    html += `<div class="bp-v2-field-help">${esc(fShort)}</div>`;
     html += bpV2FieldMeta(meta);
     if (t === "bool") {
       const cur = has ? String(!!v) : "";
@@ -4257,6 +4295,19 @@ function bpV2RenderInspector() {
       html += `<input data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="text" value="${esc(shown)}" placeholder="unset">`;
     }
   }
+  const details = bpV2HelpText(nodeHelp && (nodeHelp.details || nodeHelp.summary), "No help available for this node type yet.");
+  const technical = bpV2HelpText(nodeHelp && nodeHelp.technical, "");
+  const fieldEntries = specKeys.slice(0, 8).map(k => {
+    const fh = bpV2FieldHelp(node.type, k);
+    const txt = bpV2HelpText(fh && (fh.long || fh.short), null);
+    return txt ? `<li><b>${esc(k)}</b>: ${esc(txt)}</li>` : "";
+  }).filter(Boolean).join("");
+  html += `<details class="bp-v2-learn-more"><summary>Learn more</summary><div class="body">`;
+  html += `<p>${esc(details)}</p>`;
+  if (technical) html += `<p><b>Technical:</b> ${esc(technical)}</p>`;
+  if (fieldEntries) html += `<p><b>Key fields</b></p><ul>${fieldEntries}</ul>`;
+  if (!nodeHelp) html += `<p>No help available for this node type yet.</p>`;
+  html += `</div></details>`;
   if (unknownKeys.length) {
     html += `<div style="margin-top:8px" class="sub">Unknown fields (read-only)</div>`;
     for (const k of unknownKeys) {
@@ -4301,7 +4352,11 @@ function bpV2RenderPalette() {
     const sum = document.createElement("summary"); sum.textContent = group.name; details.appendChild(sum);
     const items = document.createElement("div"); items.className = "items";
     for (const op of ops) {
-      const btn = document.createElement("button"); btn.type="button"; btn.className="bp-v2-item"; btn.textContent=op; btn.draggable=true;
+      const help = bpV2NodeHelp(op);
+      const tip = bpV2HelpText(help && help.summary, "No help available yet.");
+      const btn = document.createElement("button"); btn.type="button"; btn.className="bp-v2-item bp-v2-help-wrap"; btn.draggable=true;
+      btn.setAttribute("aria-label", `${op}. ${tip}`);
+      btn.innerHTML = `<span>${esc(op)}</span><span class="bp-tip" role="tooltip">${esc(tip)}</span>`;
       btn.onclick = () => bpV2CreateNode(op);
       btn.ondragstart = (ev) => { ev.dataTransfer.setData("text/plain", op); ev.dataTransfer.effectAllowed = "copy"; };
       items.appendChild(btn);
@@ -4385,7 +4440,9 @@ function bpV2RenderCanvas() {
     const spec = bpV2NodeConfigSpec(node);
     const keys = Object.keys(spec).filter(k => Object.prototype.hasOwnProperty.call(cfg,k));
     const shownKeys = keys.slice(0, 4);
-    let html = `<div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(node.id)}</strong>${badge}</div><div class="sub">${esc(node.type)}</div>`;
+    const nodeHelpCard = bpV2NodeHelp(node.type);
+    const nodeTip = bpV2HelpText(nodeHelpCard && nodeHelpCard.summary, "No help available for this node type yet.");
+    let html = `<div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(node.id)}</strong>${badge}</div><div class="sub bp-v2-help-wrap" tabindex="0" aria-label="${esc(node.type)}. ${esc(nodeTip)}">${esc(node.type)}<span class="bp-tip" role="tooltip">${esc(nodeTip)}</span></div>`;
     if (shownKeys.length) {
       html += `<div class="bp-v2-node-cfg">` + shownKeys.map(k => {
         const v = cfg[k];
@@ -4395,15 +4452,22 @@ function bpV2RenderCanvas() {
     } else {
       html += `<div class="sub bp-v2-node-cfg-empty">no config set</div>`;
     }
-    html += `<div class="ports">in: ${ins.map(p=>`<span class="bp-v2-port bp-v2-port-in" data-port="${esc(p)}" data-dir="in">${esc(p)}</span>`).join(", ") || "-"}</div>`;
-    html += `<div class="ports">out: ${outs.map(p=>`<span class="bp-v2-port bp-v2-port-out" data-port="${esc(p)}" data-dir="out">${esc(p)}</span>`).join(", ") || "-"}</div>`;
+    const portHtml = (p, dir) => {
+      const ph = bpV2PortHelp(p);
+      const tip = bpV2HelpText(ph && (ph.short || ph.long), dir === "in" ? "Input port. Connect a compatible output here." : "Output port. Connect to a compatible input.");
+      const cls = dir === "in" ? "bp-v2-port bp-v2-port-in" : "bp-v2-port bp-v2-port-out";
+      return `<span class="${cls} bp-v2-help-wrap" data-port="${esc(p)}" data-dir="${dir}" data-help="${esc(tip)}">${esc(p)}<span class="bp-tip" role="tooltip">${esc(tip)}</span></span>`;
+    };
+    html += `<div class="ports">in: ${ins.map(p=>portHtml(p,"in")).join(", ") || "-"}</div>`;
+    html += `<div class="ports">out: ${outs.map(p=>portHtml(p,"out")).join(", ") || "-"}</div>`;
     card.innerHTML = html;
     // port click wiring
     card.querySelectorAll(".bp-v2-port").forEach(pel => {
       const port = pel.dataset.port; const dir = pel.dataset.dir;
       pel.tabIndex = 0;
       pel.setAttribute("role","button");
-      pel.setAttribute("aria-label", `${dir} port ${port} on ${node.id}`);
+      const tip = pel.dataset.help || (dir === "in" ? "Input port" : "Output port");
+      pel.setAttribute("aria-label", `${dir} port ${port} on ${node.id}. ${tip}`);
       pel.onclick = (ev) => { ev.stopPropagation(); bpV2HandlePortClick(node, port, dir); };
       pel.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ev.stopPropagation(); bpV2HandlePortClick(node, port, dir); } };
     });
@@ -5350,6 +5414,138 @@ def _bp_config_schema():
         schema[op] = entries
     return schema
 
+
+def _bp_help_registry():
+    node_help = {
+        "Preset/Base": ("Choose a starting preset.", "Sets the base configuration that other config nodes can override."),
+        "Core": ("Main architecture settings.", "Config node carrying the shared architecture keys (width, layers, heads, experts, and related model options)."),
+        "Validation": ("Marks checked configuration.", "Pass-through config node you can use as an explicit checkpoint while assembling a graph."),
+        "Validation Node": ("Marks checked configuration.", "Alias of Validation for compatibility with existing blueprints."),
+        "Export Target": ("Lists intended export targets.", "Records target format IDs; eligibility is still verified by compilation and export checks."),
+        "Input": ("Graph input entry point.", "Starting config node for a blueprint document."),
+        "Attention Mixer": ("Attention-based mixer.", "Outputs a mixer choice that uses token attention for sequence mixing."),
+        "Mamba Mixer": ("State-space (Mamba) mixer.", "Outputs a mixer choice that uses a state-space scan for sequence mixing."),
+        "Parallel Mixer": ("Combines attention and state-space mixers.", "Takes attention and mamba mixer streams and combines them with the configured mode."),
+        "Transformer Block": ("One transformer layer slot.", "Represents a single block in the layer stack; use index to place it."),
+        "Block Stack": ("Groups repeated blocks.", "Runs a block pattern across multiple layers without adding each one by hand."),
+        "Attention": ("Attention-focused architecture config.", "Config node for tuning attention-capable model dimensions and behavior."),
+        "Dense FFN": ("Dense feed-forward architecture config.", "Config node for tuning dense (non-expert) feed-forward options."),
+        "Sequence Mixer": ("Sequence mixer configuration.", "Config node for choosing how tokens are mixed across the sequence."),
+        "Model Family": ("Model family configuration.", "Config node for selecting the model family and its coupled defaults."),
+        "Routed MoE": ("Mixture-of-Experts architecture config.", "Config node for routed experts, top-k routing, and load-balancing options."),
+        "Shared Expert": ("Shared expert configuration.", "Config node for always-on expert capacity that runs for every token."),
+        "Big Experts": ("Large-expert configuration.", "Config node for extra-wide expert settings in supported model families."),
+        "Norm/RoPE/Export Semantics": ("Normalization and position settings.", "Config node for norm choices, positional scheme, and export-sensitive behavior."),
+        "SSD Locality": ("Locality-related configuration.", "Config node for locality-sensitive settings; check export support before relying on them."),
+        "Boundary Input": ("Named model inputs.", "Exposes token IDs, mask, and position tensors to the graph."),
+        "Boundary Output": ("Named model outputs.", "Collects logits and auxiliary terms into predictions."),
+        "Embedding": ("Token embedding lookup.", "Maps token and position inputs to hidden vectors."),
+        "Norm": ("Normalizes activations.", "Applies the selected normalization to its hidden input."),
+        "Attention Core": ("Multi-head attention.", "Runs attention over hidden activations with an optional mask."),
+        "SSM Mixer": ("State-space sequence mixer.", "Applies a state-space scan to hidden activations."),
+        "Parallel Mixer Core": ("Parallel mixer combination.", "Combines separate attention and mamba streams into one hidden stream."),
+        "Dense FeedForward": ("Dense feed-forward network.", "Applies a per-token MLP with the configured activation and hidden width."),
+        "Routed MoE FFN": ("Routed mixture-of-experts FFN.", "Routes each token to top-k experts and can emit an auxiliary load term."),
+        "Residual Add": ("Scales and adds activations.", "Combines residual streams with an optional scale factor."),
+        "Gate": ("Elementwise gating.", "Applies a gate signal to hidden activations."),
+        "LM Head": ("Projects to logits.", "Maps hidden states to vocabulary logits; tie_weights shares embedding parameters."),
+        "Transformer Block Template": ("Layer template.", "Packages normalization and mixing for one transformer layer."),
+        "Block Repeat": ("Repeats a subgraph.", "Instantiates a body block count times."),
+        "Op Linear": ("Linear projection.", "Dense matrix multiplication with optional bias."),
+        "Op MatMul": ("Matrix multiply.", "Multiplies two compatible tensors."),
+        "Op Add": ("Elementwise add.", "Adds tensors in the activations input."),
+        "Op Mul": ("Elementwise multiply.", "Multiplies two tensors."),
+        "Op Gate": ("Operator-level gate.", "Gates one tensor by another."),
+        "Op LayerNorm": ("LayerNorm operator.", "Applies LayerNorm to x with the configured epsilon."),
+        "Op RMSNorm": ("RMSNorm operator.", "Applies RMSNorm to x with the configured epsilon."),
+        "Op RoPE": ("Rotary position embedding.", "Applies rotary position encoding to x using the configured base."),
+        "Op Softmax": ("Softmax operator.", "Normalizes x along the chosen axis."),
+        "Op Causal Mask": ("Builds a causal mask.", "Produces a mask that hides future positions in scores."),
+        "Op Embedding Lookup": ("Lookup table.", "Maps integer ids to embedding vectors."),
+        "Op Conv1D": ("1D convolution.", "Applies a local convolution over x."),
+        "Op SSM Scan": ("State-space scan operator.", "Runs the state-space recurrence over x."),
+        "Op Router": ("Expert router.", "Computes routing weights for n_experts."),
+        "Op TopK": ("Selects top-k entries.", "Picks the k largest routing values and their indices."),
+        "Op Dispatch": ("Dispatches tokens.", "Sends values to experts according to indices."),
+        "Op Combine": ("Combines expert outputs.", "Merges dispatched expert results."),
+        "Op Cast": ("Explicit dtype conversion.", "Casts x to the requested dtype; the only supported implicit-conversion escape hatch."),
+    }
+    field_help = {
+        "preset": ("Starting preset name.", "Choose a built-in preset closest to your target, then override individual keys."),
+        "targets": ("Export target IDs.", "Records the formats you care about; compile/export checks actual eligibility."),
+        "combine": ("Mixer combine mode.", "Determines how parallel mixer branches are merged."),
+        "index": ("Layer index.", "Position of this block in the layer stack."),
+        "d_model": ("Model width.", "Hidden size of the transformer; larger values increase capacity and memory use."),
+        "n_layer": ("Layer count.", "Number of stacked transformer blocks."),
+        "n_heads": ("Query head count.", "Number of attention heads; must be compatible with d_model and head_dim."),
+        "head_dim": ("Head dimension.", "Size of each attention head."),
+        "vocab_size": ("Vocabulary size.", "Must match the tokenizer/dataset used for training."),
+        "n_experts": ("Routed expert count.", "Total experts available to the router."),
+        "top_k": ("Experts per token.", "Number of experts activated for each token."),
+        "mamba_d_state": ("State-space state size.", "Hidden state width of the SSM mixer."),
+        "mamba_d_conv": ("State-space convolution width.", "Local receptive field of the SSM mixer."),
+        "rms_norm": ("Use RMSNorm.", "Selects RMSNorm instead of LayerNorm where supported."),
+        "model_family": ("Model family.", "Selects family-specific defaults and compatibility rules."),
+        "mixer_type": ("Mixer type.", "Chooses attention, SSM, or parallel sequence mixing."),
+        "sticky_loss_coef": ("Sticky loss coefficient.", "Weight of the sticky-routing auxiliary term."),
+        "tie_weights": ("Tie embedding and LM head.", "Shares parameters between input embeddings and output logits."),
+        "d_state": ("SSM state size.", "Hidden state width for this operator."),
+        "d_conv": ("Convolution width.", "Local window size for the SSM operator."),
+        "d_ff": ("Feed-forward hidden width.", "Inner width of the MLP/expert."),
+        "norm": ("Normalization type.", "Selects the normalization applied to activations."),
+        "causal": ("Causal masking.", "Restricts attention to past and current tokens."),
+        "rope": ("Rotary position embedding.", "Enables RoPE for attention."),
+        "renorm": ("Router renormalization.", "Renormalizes expert routing weights after top-k selection."),
+        "scale": ("Residual scale.", "Multiplier applied before adding the residual stream."),
+        "count": ("Repeat count.", "Number of times the body is instantiated."),
+        "in_features": ("Input features.", "Size of the input dimension for this linear layer."),
+        "out_features": ("Output features.", "Size of the output dimension for this linear layer."),
+        "bias": ("Bias term.", "Whether the linear layer includes a learnable bias."),
+        "eps": ("Normalization epsilon.", "Small constant for numerical stability."),
+        "base": ("RoPE base.", "Base frequency used by rotary position embeddings."),
+        "axis": ("Softmax axis.", "Dimension along which softmax is applied."),
+        "kernel_size": ("Kernel size.", "Width of the 1D convolution kernel."),
+        "k": ("Top-k count.", "Number of largest entries to keep."),
+        "dtype": ("Target dtype.", "Concrete dtype for the explicit cast."),
+    }
+    port_help = {
+        "config": ("Configuration connection.", "Passes architecture/config values between nodes."),
+        "preset": ("Preset output.", "Provides the selected base preset."),
+        "mixer": ("Mixer output.", "Provides a sequence-mixer choice to downstream blocks."),
+        "attention": ("Attention branch.", "Attention mixer stream for a parallel mixer."),
+        "mamba": ("State-space branch.", "Mamba mixer stream for a parallel mixer."),
+        "block": ("Block output.", "Transformed hidden stream from one transformer block."),
+        "blocks": ("Block input.", "Block pattern fed into a stack/repeat node."),
+        "tokens": ("Token IDs.", "Integer token stream entering the model."),
+        "mask": ("Attention mask.", "Mask tensor indicating valid positions."),
+        "position": ("Positions.", "Position inputs for embeddings."),
+        "hidden": ("Hidden activations.", "Main tensor flow between model blocks."),
+        "logits": ("Output logits.", "Unnormalized token predictions."),
+        "aux": ("Auxiliary term.", "Optional scalar auxiliary loss/term."),
+        "predictions": ("Predictions.", "Model outputs consumed by training/loss."),
+        "gate": ("Gate signal.", "Controls how the hidden stream is modulated."),
+        "activations": ("Residual activations.", "Streams combined by residual add."),
+    }
+    nodes = {}
+    for op in OP_REGISTRY:
+        summary, details = node_help.get(op, (op + " node.", "See the node's ports and config fields for details."))
+        nodes[op] = {"summary": summary, "details": details}
+    technical = {
+        "Core": "Arch config keys are lowered into the compiler's model config.",
+        "Transformer Block": "Lowers to ordered transformer blocks in the graph plan.",
+        "Preset/Base": "Sets base_preset; later config nodes can override its values.",
+        "LM Head": "tie_weights is a model-level config knob, not an edge.",
+        "Op Cast": "Explicit cast is the only supported port dtype conversion.",
+    }
+    for op, txt in technical.items():
+        if op in nodes:
+            nodes[op]["technical"] = txt
+    return {
+        "nodes": nodes,
+        "fields": {k: {"short": short, "long": long} for k, (short, long) in field_help.items()},
+        "ports": {k: {"short": short, "long": long} for k, (short, long) in port_help.items()},
+    }
+
 PAGE = PAGE.replace("__BP_UI_NODE_LIMIT__", str(UI_GRAPH_NODE_LIMIT))
 PAGE = PAGE.replace("__BP_UI_EDGE_LIMIT__", str(UI_GRAPH_EDGE_LIMIT))
 PAGE = PAGE.replace("__BP_MAX_N_LAYER__", str(MAX_N_LAYER))
@@ -5362,6 +5558,7 @@ PAGE = PAGE.replace("__BP_PORT_REGISTRY__", json.dumps({
                       for p in spec.outputs]}
     for op, spec in OP_REGISTRY.items()}, separators=(",", ":")))
 PAGE = PAGE.replace("__BP_CONFIG_SCHEMA__", json.dumps(_bp_config_schema(), separators=(",", ":")))
+PAGE = PAGE.replace("__BP_HELP_REGISTRY__", json.dumps(_bp_help_registry(), separators=(",", ":")))
 
 
 class Handler(BaseHTTPRequestHandler):
