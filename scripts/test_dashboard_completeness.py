@@ -47,6 +47,10 @@ def main():
     assert f"const BP_MAX_N_LAYER = {dashboard.MAX_N_LAYER};" in page
     assert "__BP_MAX_N_LAYER__" not in page
     assert "__BP_PORT_REGISTRY__" not in page
+    assert "__BP_CONFIG_SCHEMA__" not in page
+    expected_schema = dashboard._bp_config_schema()
+    schema_literal = json.dumps(expected_schema, separators=(",", ":"))
+    assert f"const BP_CONFIG_SCHEMA = {schema_literal};" in page
     expected_ports = {
         op: {"inputs": [{"name": p.name, "repeatable": p.repeatable,
                          "valueType": p.value_type}
