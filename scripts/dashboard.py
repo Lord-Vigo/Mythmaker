@@ -13,6 +13,7 @@ CLI: python scripts/dashboard.py [--run NAME | --latest] [--port 8000]
 import argparse
 import json
 import os
+from dataclasses import MISSING, fields
 import re
 import signal
 import subprocess
@@ -31,16 +32,19 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 sys.path.insert(0, str(MODELS_DIR))
 
 from blueprint import OP_REGISTRY
-from graph_plan import (GRAPH_PLAN_VERSION, MAX_N_LAYER, UI_GRAPH_EDGE_LIMIT,
-                         UI_GRAPH_NODE_LIMIT)
+from exporters.registry import CAPABILITY_TARGET_IDS
+from graph_plan import (GRAPH_COMBINES, GRAPH_PLAN_VERSION, MAX_N_LAYER,
+                         UI_GRAPH_EDGE_LIMIT, UI_GRAPH_NODE_LIMIT)
 from device_support import (device_details, device_name, free_vram_gib,
                             resolve_device)
-from presets import PRESETS
+from moe_gpt import MoEConfig
+from presets import (ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS, ARCH_ZERO_OK, PRESETS)
 import dataset_artifacts
 from run_launch import build_run_argv, estimate_required_gib, normalize_graph_plan, normalize_settings
 from runnable_spec import (apply_module_plan, runnable_spec_from_config,
                            runnable_spec_from_preset)
 import run_protocol
+from typed_ir import _forward_default_config
 
 RUN_NAME_ARG_KEYS = ("preset", "steps", "batch_size", "block_size", "lr",
                      "warmup_steps", "weight_decay", "adam_states",
@@ -1233,12 +1237,17 @@ PAGE = r"""<!DOCTYPE html>
   .bp-v2-world { position:absolute; left:0; top:0; transform-origin:0 0; }
   .bp-v2-node.selected { outline:2px solid #ffcc66; }
   .bp-v2-node .ports { font-size:10px; color:var(--dim); margin-top:4px; }
+  .bp-v2-node-cfg { display:grid; gap:2px; margin-top:4px; font-size:10px; }
+  .bp-v2-kv { display:flex; gap:4px; align-items:baseline; min-width:0; }
+  .bp-v2-kv .k { flex:0 0 auto; max-width:70px; color:var(--dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bp-v2-kv .v { min-width:0; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .bp-v2-port { cursor:pointer; padding:0 2px; border-radius:3px; }
   .bp-v2-port:hover { background:#22324a; color:var(--fg); }
   .bp-v2-port.candidate { outline:1px solid #57a; }
   .bp-v2-port.incompatible { opacity:0.35; }
   .bp-v2-inspector label { display:block; font-size:11px; color:var(--dim); margin-top:6px; }
   .bp-v2-inspector input, .bp-v2-inspector select, .bp-v2-inspector textarea { width:100%; }
+  .bp-v2-field-meta { display:block; font-size:10px; color:var(--dim); margin-top:2px; }
   .bp-v2-readonly { background:#0c0e13; border:1px solid var(--line); border-radius:6px; padding:6px; font-size:11px; white-space:pre-wrap; }
   .bp-v2-errors { margin-top:6px; max-height:180px; overflow:auto; }
   .bp-v2-error { display:block; width:100%; text-align:left; margin:0 0 4px 0; font-size:11px; }
@@ -3539,6 +3548,7 @@ let bpDrag = null;
 let bpRedrawQueued = false;
 let bpQtSyncTimer = null;
 const BP_OP_PORTS = __BP_PORT_REGISTRY__;
+const BP_CONFIG_SCHEMA = __BP_CONFIG_SCHEMA__;
 function bpPortNames(ports) {
   return (ports || []).map(p => typeof p === "string" ? p : p.name);
 }
@@ -4018,6 +4028,11 @@ function bpV2EnsureDoc() {
   }
 }
 function bpV2Clone(x) { return JSON.parse(JSON.stringify(x)); }
+function bpV2EnsureHistoryBaseline() {
+  if (!BP || bpV2History.length) return;
+  bpV2History.push(bpV2Clone({bp: BP, selection: bpV2Selection}));
+  bpV2HistoryIndex = 0;
+}
 function bpV2PushHistory(label) {
   if (!BP) return;
   const snap = bpV2Clone({bp: BP, selection: bpV2Selection});
@@ -4180,10 +4195,21 @@ function bpV2LoadJsonToDoc() {
 }
 function bpV2SetStatusMode(text) { const s = el("bp_v2_status_mode"); if (s) s.textContent = "mode: " + text; }
 function bpV2NodeConfigSpec(node) {
-  const spec = (BP_OP_PORTS && BP_OP_PORTS[node.type]) ? null : null;
-  // derive config spec from OP_REGISTRY-ish info not embedded; use known keys from existing node config + common typed fields.
-  const common = {d_model:"int",n_layer:"int",n_heads:"int",head_dim:"int",n_experts:"int",top_k:"int",d_ff:"int",n_shared_experts:"int",shared_d_ff:"int",n_big_experts:"int",big_d_ff:"int",prerouter_hidden:"int",vocab_size:"int",mamba_d_state:"int",mamba_d_conv:"int",mamba_expand:"int",mamba_dt_rank:"int",dropout:"float",rms_norm:"bool",shared_expert_gate:"bool",attn_out_bias:"bool",expert_renorm:"bool",model_family:"str",mixer_type:"str",dense_target:"str",mamba_norm:"str",mixer_pattern:"str",mamba_parallel_combine:"str",combine:"str",preset:"str",targets:"list[str]",index:"int"};
-  return common;
+  return (BP_CONFIG_SCHEMA && BP_CONFIG_SCHEMA[node.type]) || {};
+}
+function bpV2ConfigDisplayValue(v) {
+  if (v === undefined || v === null) return "";
+  if (Array.isArray(v)) return JSON.stringify(v);
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+function bpV2FieldMeta(meta) {
+  const bits = [];
+  if (meta.default !== undefined && meta.default !== null) bits.push("default: " + bpV2ConfigDisplayValue(meta.default));
+  if (meta.min !== undefined && meta.min !== null) bits.push("min: " + bpV2ConfigDisplayValue(meta.min));
+  if (meta.max !== undefined && meta.max !== null) bits.push("max: " + bpV2ConfigDisplayValue(meta.max));
+  if (meta.type === "list[str]" && meta.choices && meta.choices.length) bits.push("choices: " + meta.choices.map(bpV2ConfigDisplayValue).join(" | "));
+  return bits.length ? `<span class="bp-v2-field-meta sub">${esc(bits.join(" · "))}</span>` : "";
 }
 function bpV2RenderInspector() {
   const body = el("bp_v2_inspector_body"); if (!body) return;
@@ -4192,21 +4218,43 @@ function bpV2RenderInspector() {
   const node = nodes[0];
   const cfg = node.config || {};
   const spec = bpV2NodeConfigSpec(node);
-  const knownKeys = Object.keys(cfg).filter(k => Object.prototype.hasOwnProperty.call(spec,k));
-  const unknownKeys = Object.keys(cfg).filter(k => !Object.prototype.hasOwnProperty.call(spec,k));
+  const specKeys = Object.keys(spec);
+  const unknownKeys = Object.keys(cfg).filter(k => !Object.prototype.hasOwnProperty.call(spec, k));
   let html = `<div class="sub"><b>${esc(node.id)}</b> (${esc(node.type)})</div>`;
   html += `<label>id</label><input id="bp_v2_ins_id" value="${esc(node.id)}">`;
   html += `<label>type</label><input value="${esc(node.type)}" disabled>`;
-  const keys = knownKeys.length ? knownKeys : Object.keys(cfg);
-  if (!keys.length) html += `<div class="sub" style="margin-top:6px">No config fields.</div>`;
-  for (const k of keys) {
-    const t = spec[k] || "str";
-    const v = cfg[k];
-    html += `<label>${esc(k)} (${esc(t)})</label>`;
+  if (!specKeys.length && !unknownKeys.length) html += `<div class="sub" style="margin-top:6px">No config fields.</div>`;
+  for (const k of specKeys) {
+    const meta = spec[k] || {type:"str"};
+    const t = meta.type || "str";
+    const has = Object.prototype.hasOwnProperty.call(cfg, k);
+    const v = has ? cfg[k] : undefined;
+    const shown = has ? bpV2ConfigDisplayValue(v) : "";
+    html += `<label>${esc(k)} <span class="sub">(${esc(t)}${has ? "" : ", unset"})</span></label>`;
+    html += bpV2FieldMeta(meta);
     if (t === "bool") {
-      html += `<select data-k="${esc(k)}" class="bp-v2-cfg"><option value="true" ${v===true?"selected":""}>true</option><option value="false" ${v===false?"selected":""}>false</option></select>`;
+      const cur = has ? String(!!v) : "";
+      html += `<select data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg">` +
+        `<option value="" ${cur===""?"selected":""}>unset</option>` +
+        `<option value="true" ${cur==="true"?"selected":""}>true</option>` +
+        `<option value="false" ${cur==="false"?"selected":""}>false</option></select>`;
+    } else if (meta.choices && t !== "list[str]") {
+      const cur = has ? String(v) : "";
+      html += `<select data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg"><option value="" ${cur===""?"selected":""}>unset</option>`;
+      for (const opt of meta.choices) {
+        const ov = String(opt);
+        html += `<option value="${esc(ov)}" ${ov===cur?"selected":""}>${esc(ov)}</option>`;
+      }
+      html += `</select>`;
+    } else if (t === "int" || t === "float") {
+      const step = t === "int" ? "1" : "any";
+      const min = (meta.min !== undefined && meta.min !== null) ? ` min="${esc(String(meta.min))}"` : "";
+      const max = (meta.max !== undefined && meta.max !== null) ? ` max="${esc(String(meta.max))}"` : "";
+      html += `<input data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="number" step="${step}"${min}${max} value="${esc(shown)}" placeholder="unset">`;
+    } else if (t === "list[str]") {
+      html += `<textarea data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" rows="2" placeholder='["value"]'>${esc(shown)}</textarea>`;
     } else {
-      html += `<input data-k="${esc(k)}" class="bp-v2-cfg" value="${esc(Array.isArray(v)?JSON.stringify(v): (v ?? ""))}">`;
+      html += `<input data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="text" value="${esc(shown)}" placeholder="unset">`;
     }
   }
   if (unknownKeys.length) {
@@ -4226,16 +4274,17 @@ function bpV2RenderInspector() {
   };
   body.querySelectorAll(".bp-v2-cfg").forEach(inp => {
     inp.onchange = () => {
-      const k = inp.dataset.k; const t = spec[k] || "str"; let raw = inp.value;
-      bpV2PushHistory("config");
+      const k = inp.dataset.k; const t = inp.dataset.t || "str"; let raw = inp.value;
+      bpV2EnsureHistoryBaseline();
       node.config = node.config || {};
       try {
-        if (t === "int") node.config[k] = raw === "" ? undefined : parseInt(raw,10);
-        else if (t === "float") node.config[k] = raw === "" ? undefined : Number(raw);
+        if (raw === "") { delete node.config[k]; }
+        else if (t === "int") node.config[k] = parseInt(raw,10);
+        else if (t === "float") node.config[k] = Number(raw);
         else if (t === "bool") node.config[k] = raw === "true";
-        else if (t === "list[str]") node.config[k] = raw.trim() ? JSON.parse(raw) : [];
+        else if (t === "list[str]") node.config[k] = JSON.parse(raw);
         else node.config[k] = raw;
-        if (node.config[k] === undefined) delete node.config[k];
+        bpV2PushHistory("config");
         bpV2MarkDirty(); bpV2SyncJsonFromDoc(); bpV2Render();
       } catch (e) { bpShow({ok:false,error:`invalid value for ${k}`}); }
     };
@@ -4332,7 +4381,20 @@ function bpV2RenderCanvas() {
     const ins = bpPortNames(ports.inputs); const outs = bpPortNames(ports.outputs);
     const err = bpV2Errors.find(e => e.node === node.id);
     const badge = err ? `<span class="bp-v2-badge err">error</span>` : "";
+    const cfg = node.config || {};
+    const spec = bpV2NodeConfigSpec(node);
+    const keys = Object.keys(spec).filter(k => Object.prototype.hasOwnProperty.call(cfg,k));
+    const shownKeys = keys.slice(0, 4);
     let html = `<div style="display:flex;justify-content:space-between;gap:6px"><strong>${esc(node.id)}</strong>${badge}</div><div class="sub">${esc(node.type)}</div>`;
+    if (shownKeys.length) {
+      html += `<div class="bp-v2-node-cfg">` + shownKeys.map(k => {
+        const v = cfg[k];
+        const txt = Array.isArray(v) ? JSON.stringify(v) : (typeof v === "object" && v !== null ? JSON.stringify(v) : String(v));
+        return `<div class="bp-v2-kv"><span class="k">${esc(k)}</span><span class="v" title="${esc(txt)}">${esc(txt)}</span></div>`;
+      }).join("") + (keys.length > shownKeys.length ? `<div class="sub">+${keys.length-shownKeys.length} more</div>` : "") + `</div>`;
+    } else {
+      html += `<div class="sub bp-v2-node-cfg-empty">no config set</div>`;
+    }
     html += `<div class="ports">in: ${ins.map(p=>`<span class="bp-v2-port bp-v2-port-in" data-port="${esc(p)}" data-dir="in">${esc(p)}</span>`).join(", ") || "-"}</div>`;
     html += `<div class="ports">out: ${outs.map(p=>`<span class="bp-v2-port bp-v2-port-out" data-port="${esc(p)}" data-dir="out">${esc(p)}</span>`).join(", ") || "-"}</div>`;
     card.innerHTML = html;
@@ -5251,6 +5313,43 @@ setInterval(refresh, 2000);
 </body>
 </html>
 """
+def _bp_config_schema():
+    schema = {}
+    defaults = {f.name: f.default for f in fields(MoEConfig)
+                if f.default is not MISSING}
+    base_cfg = MoEConfig()
+    bounds = {key: {"min": 1} for key in ARCH_KEYS}
+    bounds.update({key: {"min": 0} for key in ARCH_ZERO_OK})
+    bounds.update({key: {"min": 0} for key in ARCH_FLOATS})
+    bounds["n_layer"]["max"] = MAX_N_LAYER
+    for op, spec in OP_REGISTRY.items():
+        op_defaults = _forward_default_config(op, base_cfg)
+        entries = {}
+        for key, typ in spec.config_types.items():
+            info = {"type": typ}
+            if key in ARCH_ENUMS:
+                info["choices"] = list(ARCH_ENUMS[key])
+            elif key == "preset":
+                info["choices"] = sorted(PRESETS)
+            elif key == "targets":
+                info["choices"] = list(CAPABILITY_TARGET_IDS)
+                info["item_type"] = "str"
+            elif key == "combine":
+                info["choices"] = list(GRAPH_COMBINES)
+            elif typ == "bool":
+                info["choices"] = [False, True]
+            if key in bounds:
+                info.update(bounds[key])
+            if key in op_defaults:
+                info["default"] = op_defaults[key]
+            elif key in defaults:
+                info["default"] = defaults[key]
+            elif key == "combine":
+                info["default"] = GRAPH_COMBINES[0]
+            entries[key] = info
+        schema[op] = entries
+    return schema
+
 PAGE = PAGE.replace("__BP_UI_NODE_LIMIT__", str(UI_GRAPH_NODE_LIMIT))
 PAGE = PAGE.replace("__BP_UI_EDGE_LIMIT__", str(UI_GRAPH_EDGE_LIMIT))
 PAGE = PAGE.replace("__BP_MAX_N_LAYER__", str(MAX_N_LAYER))
@@ -5262,6 +5361,7 @@ PAGE = PAGE.replace("__BP_PORT_REGISTRY__", json.dumps({
                        "valueType": p.value_type}
                       for p in spec.outputs]}
     for op, spec in OP_REGISTRY.items()}, separators=(",", ":")))
+PAGE = PAGE.replace("__BP_CONFIG_SCHEMA__", json.dumps(_bp_config_schema(), separators=(",", ":")))
 
 
 class Handler(BaseHTTPRequestHandler):
