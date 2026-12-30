@@ -240,7 +240,8 @@ console.log(JSON.stringify(results));
 
 
 def _run_canvas_harness(cases):
-    script = """
+    script = (
+        """
 "use strict";
 const BP_CONFIG_SCHEMA = __SCHEMA__;
 const BP_HELP = __HELP__;
@@ -304,7 +305,11 @@ for (const c of CASES) {
   results.push({ type: c.type, card: nodesEl.children[0].innerHTML, ports: edgesEl.children.length });
 }
 console.log(JSON.stringify(results));
-""" + _help_functions() + "\n" + _js_function("bpV2RenderCanvas")
+"""
+        + _help_functions()
+        + "\n"
+        + _js_function("bpV2RenderCanvas")
+    )
     script = script.replace("__SCHEMA__", json.dumps(CONFIG_SCHEMA))
     script = script.replace("__HELP__", json.dumps(_help_registry()))
     script = script.replace("__CASES__", json.dumps(cases))
@@ -335,13 +340,18 @@ function el(id) { return id === "bp_v2_palette_list" ? root : { value: "" }; }
 function bpV2AllOps() { return [{ name: "Test", ops: OPS }]; }
 function bpV2CreateNode() {}
 """
-    script += _help_functions() + "\n" + _js_function("bpV2RenderPalette") + r"""
+    script += (
+        _help_functions()
+        + "\n"
+        + _js_function("bpV2RenderPalette")
+        + r"""
 bpV2RenderPalette();
 const items = root.children[0].children[1].children;
 console.log(JSON.stringify(items.map(b => ({
   text: b.innerHTML, title: b.title, aria: b.attrs["aria-label"], cls: b.className
 }))));
 """
+    )
     script = script.replace("__HELP__", json.dumps(_help_registry()))
     script = script.replace("__OPS__", json.dumps(ops))
     return json.loads(_run_node(script))
@@ -627,8 +637,7 @@ def test_palette_has_accessible_tooltips_from_registry():
     assert ".bp-v2-help-wrap:focus .bp-tip" in PAGE
     assert ".bp-v2-help-wrap:focus-visible .bp-tip" in PAGE
     items = {
-        b["aria"]: b
-        for b in _run_palette_harness(["Core", "Routed MoE", "UnknownOp"])
+        b["aria"]: b for b in _run_palette_harness(["Core", "Routed MoE", "UnknownOp"])
     }
     core = items[f"Core. {reg['nodes']['Core']['summary']}"]
     assert "bp-v2-item bp-v2-help-wrap" in core["cls"]
@@ -643,11 +652,13 @@ def test_node_ports_have_tooltips_and_keyboard_focus():
     reg = _help_registry()
     cards = {
         r["type"]: r["card"]
-        for r in _run_canvas_harness([
-            {"type": "Core", "config": {}},
-            {"type": "Attention Core", "config": {}},
-            {"type": "UnknownOp", "config": {}},
-        ])
+        for r in _run_canvas_harness(
+            [
+                {"type": "Core", "config": {}},
+                {"type": "Attention Core", "config": {}},
+                {"type": "UnknownOp", "config": {}},
+            ]
+        )
     }
     core = cards["Core"]
     assert reg["ports"]["tokens"]["short"] in core
@@ -656,17 +667,30 @@ def test_node_ports_have_tooltips_and_keyboard_focus():
     assert 'tabindex="0"' in core and 'aria-label="Core.' in core
     assert reg["ports"]["hidden"]["short"] in cards["Attention Core"]
     assert 'pel.setAttribute("role","button");' in PAGE
-    assert 'pel.tabIndex = 0;' in PAGE
+    assert "pel.tabIndex = 0;" in PAGE
 
 
 def test_inspector_renders_field_help_and_learn_more_panel():
     names = [
-        "bpV2Clone","bpV2EnsureHistoryBaseline","bpV2PushHistory","bpV2RestoreHistory",
-        "bpV2Undo","bpV2Redo","bpV2NodeConfigSpec","bpV2ConfigDisplayValue","bpV2FieldMeta",
-        "bpV2HelpText","bpV2NodeHelp","bpV2FieldHelp","bpV2RenderInspector",
+        "bpV2Clone",
+        "bpV2EnsureHistoryBaseline",
+        "bpV2PushHistory",
+        "bpV2RestoreHistory",
+        "bpV2Undo",
+        "bpV2Redo",
+        "bpV2NodeConfigSpec",
+        "bpV2ConfigDisplayValue",
+        "bpV2FieldMeta",
+        "bpV2HelpText",
+        "bpV2NodeHelp",
+        "bpV2FieldHelp",
+        "bpV2RenderInspector",
     ]
     funcs = "\n".join(_js_function(name) for name in names)
-    script = _inspector_harness_prelude() + funcs + r"""
+    script = (
+        _inspector_harness_prelude()
+        + funcs
+        + r"""
 const results = [];
 for (const c of CASES) {
   BP = { nodes: [{ id: "n1", type: c.type, config: c.config || {} }], edges: [] };
@@ -676,13 +700,19 @@ for (const c of CASES) {
 }
 console.log(JSON.stringify(results));
 """
+    )
     script = script.replace("__SCHEMA__", json.dumps(CONFIG_SCHEMA))
     script = script.replace("__HELP__", json.dumps(_help_registry()))
-    script = script.replace("__CASES__", json.dumps([
-        {"type": "Core", "config": {}},
-        {"type": "Transformer Block", "config": {}},
-        {"type": "UnknownOp", "config": {"mystery": 1}},
-    ]))
+    script = script.replace(
+        "__CASES__",
+        json.dumps(
+            [
+                {"type": "Core", "config": {}},
+                {"type": "Transformer Block", "config": {}},
+                {"type": "UnknownOp", "config": {"mystery": 1}},
+            ]
+        ),
+    )
     out = json.loads(_run_node(script))
     core = out[0]["html"]
     assert "bp-v2-learn-more" in core

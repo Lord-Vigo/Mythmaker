@@ -21,16 +21,18 @@ from moe_gpt import MoEConfig  # noqa: E402
 def _graph_spec():
     bp = blueprint.new_blueprint("g", "demo")
     bp["nodes"][1]["config"]["n_layer"] = 4
-    bp["nodes"].extend([
-        {"id": "attn", "type": "Attention Mixer", "config": {}},
-        {"id": "mamba", "type": "Mamba Mixer", "config": {}},
-        {"id": "par", "type": "Parallel Mixer", "config": {"combine": "gate"}},
-        {"id": "b0", "type": "Transformer Block", "config": {"index": 0}},
-        {"id": "b1", "type": "Transformer Block", "config": {"index": 1}},
-        {"id": "b2", "type": "Transformer Block", "config": {"index": 2}},
-        {"id": "b3", "type": "Transformer Block", "config": {"index": 3}},
-        {"id": "stack", "type": "Block Stack", "config": {}},
-    ])
+    bp["nodes"].extend(
+        [
+            {"id": "attn", "type": "Attention Mixer", "config": {}},
+            {"id": "mamba", "type": "Mamba Mixer", "config": {}},
+            {"id": "par", "type": "Parallel Mixer", "config": {"combine": "gate"}},
+            {"id": "b0", "type": "Transformer Block", "config": {"index": 0}},
+            {"id": "b1", "type": "Transformer Block", "config": {"index": 1}},
+            {"id": "b2", "type": "Transformer Block", "config": {"index": 2}},
+            {"id": "b3", "type": "Transformer Block", "config": {"index": 3}},
+            {"id": "stack", "type": "Block Stack", "config": {}},
+        ]
+    )
 
     def edge(s, sp, t, tp):
         return {"from_node": s, "from_port": sp, "to_node": t, "to_port": tp}
@@ -63,32 +65,56 @@ def test_export_eligibility_uses_spec_blockers_before_writer_dispatch():
     assert "not exportable" in str(exc.value).lower()
 
 
-def test_export_clis_report_contract_blockers_not_writer_graph_gate(monkeypatch, capsys, tmp_path):
+def test_export_clis_report_contract_blockers_not_writer_graph_gate(
+    monkeypatch, capsys, tmp_path
+):
     spec = _graph_spec()
     ckpt = tmp_path / "m.pt"
     ckpt.write_bytes(b"x")
 
-    monkeypatch.setattr(export_gguf.torch, "load", lambda *a, **k: {
-        "config": spec["config"], runnable_spec.CHECKPOINT_METADATA_KEY: {
-            "module_plan": spec["module_plan"], "component_plan": spec.get("component_plan"),
-            "versions": spec["versions"], "fingerprint": spec["fingerprint"],
-        }})
+    monkeypatch.setattr(
+        export_gguf.torch,
+        "load",
+        lambda *a, **k: {
+            "config": spec["config"],
+            runnable_spec.CHECKPOINT_METADATA_KEY: {
+                "module_plan": spec["module_plan"],
+                "component_plan": spec.get("component_plan"),
+                "versions": spec["versions"],
+                "fingerprint": spec["fingerprint"],
+            },
+        },
+    )
     monkeypatch.setattr(export_gguf, "_run_config", lambda *_: {})
     monkeypatch.setattr(export_gguf, "_meta", lambda *_: {"tokenizer": "gpt2"})
-    monkeypatch.setattr(sys, "argv", ["export_gguf.py", "--ckpt", str(ckpt), "--target", "gguf_gpt", "--check-only"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["export_gguf.py", "--ckpt", str(ckpt), "--target", "gguf_gpt", "--check-only"],
+    )
     assert export_gguf.main() == 1
     err = capsys.readouterr().out
     assert "checkpoint-only" in err
     assert "graph_plan" not in err
 
-    monkeypatch.setattr(export_hf.torch, "load", lambda *a, **k: {
-        "config": spec["config"], runnable_spec.CHECKPOINT_METADATA_KEY: {
-            "module_plan": spec["module_plan"], "component_plan": spec.get("component_plan"),
-            "versions": spec["versions"], "fingerprint": spec["fingerprint"],
-        }})
+    monkeypatch.setattr(
+        export_hf.torch,
+        "load",
+        lambda *a, **k: {
+            "config": spec["config"],
+            runnable_spec.CHECKPOINT_METADATA_KEY: {
+                "module_plan": spec["module_plan"],
+                "component_plan": spec.get("component_plan"),
+                "versions": spec["versions"],
+                "fingerprint": spec["fingerprint"],
+            },
+        },
+    )
     monkeypatch.setattr(export_hf, "_run_config", lambda *_: {})
     monkeypatch.setattr(export_hf, "_meta", lambda *_: {"tokenizer": "gpt2"})
-    monkeypatch.setattr(sys, "argv", ["export_hf.py", "--ckpt", str(ckpt), "--check-only"])
+    monkeypatch.setattr(
+        sys, "argv", ["export_hf.py", "--ckpt", str(ckpt), "--check-only"]
+    )
     assert export_hf.main() == 1
     err = capsys.readouterr().out
     assert "checkpoint-only" in err
