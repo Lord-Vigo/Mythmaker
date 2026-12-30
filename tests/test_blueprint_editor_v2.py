@@ -51,6 +51,13 @@ def _js_function(name):
     raise AssertionError(f"unbalanced function {name}")
 
 
+def _help_functions():
+    return "\n".join(
+        _js_function(name)
+        for name in ("bpV2HelpText", "bpV2NodeHelp", "bpV2FieldHelp", "bpV2PortHelp")
+    )
+
+
 def _run_node(cmd):
     node = shutil.which("node")
     assert node, "node is required for the dashboard DOM harness"
@@ -72,13 +79,14 @@ def _inspector_functions():
         "bpV2FieldMeta",
         "bpV2RenderInspector",
     ]
-    return "\n".join(_js_function(name) for name in names)
+    return "\n".join(_js_function(name) for name in names) + "\n" + _help_functions()
 
 
 def _inspector_harness_prelude():
     return """
 "use strict";
 const BP_CONFIG_SCHEMA = __SCHEMA__;
+const BP_HELP = __HELP__;
 const CASES = __CASES__;
 let BP = null;
 let bpV2Selection = [];
@@ -226,6 +234,7 @@ console.log(JSON.stringify(results));
 """
     )
     script = script.replace("__SCHEMA__", json.dumps(CONFIG_SCHEMA))
+    script = script.replace("__HELP__", json.dumps(_help_registry()))
     script = script.replace("__CASES__", json.dumps(cases))
     return json.loads(_run_node(script))
 
@@ -234,6 +243,7 @@ def _run_canvas_harness(cases):
     script = """
 "use strict";
 const BP_CONFIG_SCHEMA = __SCHEMA__;
+const BP_HELP = __HELP__;
 const CASES = __CASES__;
 const BP_UI_NODE_LIMIT = 512;
 const BP_UI_EDGE_LIMIT = 2048;
@@ -291,13 +301,49 @@ for (const c of CASES) {
   BP = { nodes: [{ id: "n1", type: c.type, config: c.config }], edges: [] };
   bpV2Selection = ["n1"];
   __RENDER_CANVAS__
-  results.push({ card: nodesEl.children[0].innerHTML, ports: edgesEl.children.length });
+  results.push({ type: c.type, card: nodesEl.children[0].innerHTML, ports: edgesEl.children.length });
 }
 console.log(JSON.stringify(results));
-""" + _js_function("bpV2RenderCanvas")
+""" + _help_functions() + "\n" + _js_function("bpV2RenderCanvas")
     script = script.replace("__SCHEMA__", json.dumps(CONFIG_SCHEMA))
+    script = script.replace("__HELP__", json.dumps(_help_registry()))
     script = script.replace("__CASES__", json.dumps(cases))
     script = script.replace("__RENDER_CANVAS__", "bpV2RenderCanvas();")
+    return json.loads(_run_node(script))
+
+
+def _run_palette_harness(ops):
+    script = """
+"use strict";
+const BP_HELP = __HELP__;
+const OPS = __OPS__;
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c =>
+    ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
+}
+function fakeElement(tag) {
+  return {
+    tagName: tag, className: "", innerHTML: "", textContent: "", draggable: false,
+    title: "", attrs: {}, children: [],
+    setAttribute(k, v) { this.attrs[k] = v; },
+    appendChild(child) { this.children.push(child); }
+  };
+}
+const root = fakeElement("div");
+globalThis.document = { createElement: fakeElement };
+function el(id) { return id === "bp_v2_palette_list" ? root : { value: "" }; }
+function bpV2AllOps() { return [{ name: "Test", ops: OPS }]; }
+function bpV2CreateNode() {}
+"""
+    script += _help_functions() + "\n" + _js_function("bpV2RenderPalette") + r"""
+bpV2RenderPalette();
+const items = root.children[0].children[1].children;
+console.log(JSON.stringify(items.map(b => ({
+  text: b.innerHTML, title: b.title, aria: b.attrs["aria-label"], cls: b.className
+}))));
+"""
+    script = script.replace("__HELP__", json.dumps(_help_registry()))
+    script = script.replace("__OPS__", json.dumps(ops))
     return json.loads(_run_node(script))
 
 
@@ -553,3 +599,107 @@ def test_quick_tuning_still_present():
 def test_python_blueprint_validate_action_alias():
     src = Path(dashboard.__file__).read_text()
     assert '"validate"' in src
+
+
+def _help_registry():
+    m = re.search(r"const BP_HELP = (\{.*?\});\nfunction bpV2AllOps", PAGE, re.S)
+    assert m, "missing BP_HELP registry"
+    return json.loads(m.group(1))
+
+
+def test_help_registry_is_centralized_and_keyed():
+    reg = _help_registry()
+    assert set(reg["nodes"]).issuperset({"Core", "Routed MoE", "Transformer Block"})
+    core = reg["nodes"]["Core"]
+    assert core["summary"]
+    assert "d_model" in reg["fields"]
+    assert reg["fields"]["d_model"]["short"]
+    assert "n_heads" in reg["fields"]
+    assert "config" in reg["ports"]
+    assert set(reg["nodes"]) == set(dashboard.OP_REGISTRY)
+    assert reg["nodes"].get("UnknownType") is None
+
+
+def test_palette_has_accessible_tooltips_from_registry():
+    reg = _help_registry()
+    assert ".bp-v2-help-wrap:hover .bp-tip" in PAGE
+    assert ".bp-v2-help-wrap:focus .bp-tip" in PAGE
+    assert ".bp-v2-help-wrap:focus-visible .bp-tip" in PAGE
+    items = {
+        b["aria"]: b
+        for b in _run_palette_harness(["Core", "Routed MoE", "UnknownOp"])
+    }
+    core = items[f"Core. {reg['nodes']['Core']['summary']}"]
+    assert "bp-v2-item bp-v2-help-wrap" in core["cls"]
+    assert 'role="tooltip"' in core["text"]
+    assert reg["nodes"]["Core"]["summary"] in core["text"]
+    fallback = items["UnknownOp. No help available yet."]
+    assert "UnknownOp" in fallback["text"]
+    assert "No help available yet." in fallback["text"]
+
+
+def test_node_ports_have_tooltips_and_keyboard_focus():
+    reg = _help_registry()
+    cards = {
+        r["type"]: r["card"]
+        for r in _run_canvas_harness([
+            {"type": "Core", "config": {}},
+            {"type": "Attention Core", "config": {}},
+            {"type": "UnknownOp", "config": {}},
+        ])
+    }
+    core = cards["Core"]
+    assert reg["ports"]["tokens"]["short"] in core
+    assert "data-help=" in core and 'role="tooltip"' in core
+    assert reg["nodes"]["Core"]["summary"] in core
+    assert 'tabindex="0"' in core and 'aria-label="Core.' in core
+    assert reg["ports"]["hidden"]["short"] in cards["Attention Core"]
+    assert 'pel.setAttribute("role","button");' in PAGE
+    assert 'pel.tabIndex = 0;' in PAGE
+
+
+def test_inspector_renders_field_help_and_learn_more_panel():
+    names = [
+        "bpV2Clone","bpV2EnsureHistoryBaseline","bpV2PushHistory","bpV2RestoreHistory",
+        "bpV2Undo","bpV2Redo","bpV2NodeConfigSpec","bpV2ConfigDisplayValue","bpV2FieldMeta",
+        "bpV2HelpText","bpV2NodeHelp","bpV2FieldHelp","bpV2RenderInspector",
+    ]
+    funcs = "\n".join(_js_function(name) for name in names)
+    script = _inspector_harness_prelude() + funcs + r"""
+const results = [];
+for (const c of CASES) {
+  BP = { nodes: [{ id: "n1", type: c.type, config: c.config || {} }], edges: [] };
+  bpV2Selection = ["n1"]; bpV2History=[]; bpV2HistoryIndex=-1;
+  bpV2RenderInspector();
+  results.push({ html: body.innerHTML, controls: parseControls(body.innerHTML) });
+}
+console.log(JSON.stringify(results));
+"""
+    script = script.replace("__SCHEMA__", json.dumps(CONFIG_SCHEMA))
+    script = script.replace("__HELP__", json.dumps(_help_registry()))
+    script = script.replace("__CASES__", json.dumps([
+        {"type": "Core", "config": {}},
+        {"type": "Transformer Block", "config": {}},
+        {"type": "UnknownOp", "config": {"mystery": 1}},
+    ]))
+    out = json.loads(_run_node(script))
+    core = out[0]["html"]
+    assert "bp-v2-learn-more" in core
+    assert "Learn more" in core
+    assert "Model width" in core or "d_model" in core
+    assert "bp-v2-field-help" in core
+    assert "Technical" in core or "technical" in core
+    unknown = out[2]["html"]
+    assert "No help available" in unknown or "bp-v2-learn-more" in unknown
+    assert any(c["dataset"]["k"] == "d_model" for c in out[0]["controls"])
+
+
+def test_dashboard_completeness_help_registry():
+    page = dashboard.PAGE
+    assert "__BP_HELP_REGISTRY__" not in page
+    expected = dashboard._bp_help_registry()
+    literal = json.dumps(expected, separators=(",", ":"))
+    assert f"const BP_HELP = {literal};" in page
+    assert set(expected["nodes"]) == set(dashboard.OP_REGISTRY)
+    all_keys = {k for fields in CONFIG_SCHEMA.values() for k in fields}
+    assert set(expected["fields"]) <= all_keys
