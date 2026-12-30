@@ -136,8 +136,10 @@ def test_graph_module_plan_is_normalized_and_gates_export():
         {"mixer": "attention"},
     ]
     assert spec["blockers"] == []
-    assert any("graph-defined" in reason.lower() or "checkpoint-only" in reason.lower()
-               for reason in compiled["export_capabilities"]["reasons"]["gguf_gpt"])
+    assert any(
+        "graph-defined" in reason.lower() or "checkpoint-only" in reason.lower()
+        for reason in compiled["export_capabilities"]["reasons"]["gguf_gpt"]
+    )
 
     cfg = MoEConfig(**spec["config"])
     for target in (

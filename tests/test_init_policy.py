@@ -17,9 +17,18 @@ from moe_gpt import MoEConfig, MoEGPT  # noqa: E402
 
 
 def _cfg(**overrides):
-    base = dict(n_layer=2, d_model=32, n_heads=4, head_dim=8, n_experts=4,
-                top_k=2, expert_d_ff=16, n_shared_experts=1, shared_d_ff=32,
-                vocab_size=64)
+    base = dict(
+        n_layer=2,
+        d_model=32,
+        n_heads=4,
+        head_dim=8,
+        n_experts=4,
+        top_k=2,
+        expert_d_ff=16,
+        n_shared_experts=1,
+        shared_d_ff=32,
+        vocab_size=64,
+    )
     base.update(overrides)
     return MoEConfig(**base)
 
@@ -34,7 +43,10 @@ def test_init_policy_default_matches_legacy_behavior():
     assert init["default"]["std"] == 0.02
     # deterministic/lowered: per-module entries present
     assert any(e["kind"] == "embedding" for e in init["modules"])
-    assert any(e["kind"] == "lm_head" and e.get("tied_to") == "token_embedding" for e in init["modules"])
+    assert any(
+        e["kind"] == "lm_head" and e.get("tied_to") == "token_embedding"
+        for e in init["modules"]
+    )
 
 
 def test_tie_weights_and_init_applied_on_fresh_build_only():
