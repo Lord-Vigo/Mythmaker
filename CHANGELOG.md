@@ -6,6 +6,54 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+Blueprint visual scripting system (#46), rolled out incrementally with no
+breaks to existing Quick Tuning, training, export, or Blueprint v1 documents
+and checkpoints.
+
+### Added
+
+- Blueprint editor v2: a canvas-first editor with palette, canvas, and
+  inspector for authoring typed node graphs, now the default
+  Create > Blueprint path. The inspector exposes schema-driven config fields
+  with inline validation, nodes carry in-place tooltips and "Learn more" help,
+  and Advanced JSON is a second view of the same document. Roll back locally
+  by unchecking "Blueprint editor v2" in the Blueprint tab. #68, #73, #74.
+- Canonical Blueprint document v2 with a `blueprint_version` envelope and
+  `ir_version`, lossless round-trip of unknown fields, as-is loading of
+  legacy v1 documents, and deterministic synthesis of a Blueprint from a
+  Quick Tuning preset. #63.
+- Compiler-owned Runnable Spec (`scripts/runnable_spec.py`): resolved config,
+  normalized versioned Module Plan, effective layout, summary,
+  capabilities/blockers, fingerprint, and versions. The dashboard, training,
+  and export now consume it instead of re-resolving graph plans. #64.
+- Typed IR registry and structural lowering (`scripts/typed_ir.py`) and a v1
+  forward component catalog with boundary nodes, auxiliary terms, and
+  template instances. #65, #66.
+- Quick Tuning projection and write-back over the canonical Blueprint: Quick
+  Tuning edits a coarse subset (base preset, core overrides, block size) and
+  patches the open document without touching topology or other content. #67.
+- Runtime handoff and graph-defined forward execution
+  (`scripts/component_runtime.py`). #69.
+- Training plan, weight-tying and initialization policy, and export
+  eligibility contracts in the Runnable Spec. #70.
+- Blueprint migration parity and compatibility harness with golden fixtures
+  (`tests/test_blueprint_parity_harness.py`). #62.
+- ADRs for the compiler-owned Runnable Spec (ADR-0005), canvas-primary
+  authoring (ADR-0006, superseding ADR-0003), and the custom DOM/SVG editor
+  (ADR-0007), plus expanded Blueprint glossary terms.
+
+### Changed
+
+- Blueprint editor v2 is default-on; the legacy editor remains available as a
+  local rollback. #71.
+- Exporters honor graph-plan and spec export blockers consistently, so
+  unsupported graph-defined plans are checkpoint-only.
+- Legacy v1 Blueprints, presets, and checkpoints remain readable; saves are
+  additive and checkpoint mismatches refuse on version, fingerprint, and plan
+  metadata.
+
 ## [0.1.2] - 2026-12-08
 
 ### Added
