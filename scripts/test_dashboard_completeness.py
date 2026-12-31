@@ -47,6 +47,10 @@ def main():
     assert f"const BP_MAX_N_LAYER = {dashboard.MAX_N_LAYER};" in page
     assert "__BP_MAX_N_LAYER__" not in page
     assert "__BP_PORT_REGISTRY__" not in page
+    assert "__BP_CONFIG_SCHEMA__" not in page
+    expected_schema = dashboard._bp_config_schema()
+    schema_literal = json.dumps(expected_schema, separators=(",", ":"))
+    assert f"const BP_CONFIG_SCHEMA = {schema_literal};" in page
     expected_ports = {
         op: {"inputs": [{"name": p.name, "repeatable": p.repeatable,
                          "valueType": p.value_type}
@@ -69,8 +73,18 @@ def main():
     assert 'run_protocol.write_control' in dashboard_source
     assert "avail = self._vram_gib()" in dashboard_source
     assert 'let bpDirty = false;' in page
+    assert 'let BP_QT = null;' in page
     assert 'el("bp_json").addEventListener("input", () => { bpDirty = true; });' in page
     assert "if (bpDirty || !BP) bpGraphLoad();" in page
+    assert "function bpQuickSubset()" in page
+    assert "function bpApplyQuickTuning(projection)" in page
+    assert "function scheduleQuickTuningSync()" in page
+    assert 'action: "apply-form"' in page
+    assert 'rebase: presetChanged ? "collapse" : "keep"' in page
+    assert 'if (out.quick_tuning && (body || {}).action !== "apply-form")' in page
+    assert "From Quick Tuning (regenerate)" in page
+    assert "apply_quick_tuning(" in dashboard_source
+    assert "project_quick_tuning(" in dashboard_source
     assert "addEventListener(\"pointerdown\", ev => bpStartDrag(node.id, ev));" in page
     assert "addEventListener(\"pointermove\", ev => bpMoveDrag(ev));" in page
     assert "addEventListener(\"pointerup\", ev => bpEndDrag(ev, true));" in page
