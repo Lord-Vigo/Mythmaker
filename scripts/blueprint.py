@@ -28,7 +28,7 @@ from graph_plan import (GRAPH_PLAN_VERSION, MAX_BLOCK_STACK_FAN_IN,
 from presets import (ARCH_BOOLS, ARCH_ENUMS, ARCH_FLOATS, ARCH_KEYS,
                      ARCH_STRINGS, ARCH_ZERO_OK, PRESETS, build_config,
                      resolve_mixer_plan, summarize_config, validate_arch)
-from runnable_spec import (blockers_for_config, build_runnable_spec,
+from runnable_spec import (_digest, blockers_for_config, build_runnable_spec,
                            compiled_cache_from_spec, module_plan_from_config)
 from typed_ir import (FORWARD_NODE_TYPES, FORWARD_REGISTRY,
                       lower_component_plan, lower_typed_ir)
@@ -222,11 +222,6 @@ def _canonical_op(op) -> str | None:
 
 def blueprint_dir(root: Path | str | None = None) -> Path:
     return Path(root or PROJECT_ROOT) / "runs" / "blueprints"
-
-
-def _digest(data) -> str:
-    raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(raw).hexdigest()
 
 
 def _semantic_fingerprint_input(blueprint: dict, arch: dict, settings: dict,

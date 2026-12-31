@@ -78,7 +78,7 @@ _Avoid_: layer plan, architecture plan
 
 **Compiler**:
 The deterministic pipeline that turns a **Blueprint** into a **Typed IR**, a
-model config, a **Graph Plan**, and a capability/fingerprint bundle.
+model config, a **Graph Plan**, and a **Runnable Spec**.
 _Avoid_: builder, generator
 
 **Runnable Spec**:

@@ -392,6 +392,7 @@ def test_config_schema_uses_registry_defaults_bounds_and_choices():
         CAPABILITY_TARGET_IDS
     )
     assert CONFIG_SCHEMA["Parallel Mixer"]["combine"]["choices"] == list(GRAPH_COMBINES)
+    assert CONFIG_SCHEMA["Block Repeat"]["count"]["min"] == 1
     assert CONFIG_SCHEMA["SSM Mixer"]["d_state"]["default"] == (defaults.mamba_d_state)
     assert CONFIG_SCHEMA["LM Head"]["tie_weights"]["default"] == (defaults.tie_weights)
 
@@ -434,7 +435,8 @@ def test_inspector_controls_use_schema_types_defaults_bounds_and_choices():
     assert "min: 1" in core["html"]
     assert controls["d_model"]["placeholder"] == "unset"
     targets = results["Export Target"]["controls"][0]
-    assert targets["tag"] == "textarea"
+    assert targets["tag"] == "select"
+    assert targets["options"] == [str(x) for x in CAPABILITY_TARGET_IDS]
     assert "choices:" in results["Export Target"]["html"]
     assert {c["k"] for c in results["Parallel Mixer"]["controls"]} == {"combine"}
     assert results["Parallel Mixer"]["controls"][0]["options"] == [""] + list(
@@ -487,6 +489,75 @@ def test_inspector_empty_input_clears_config_key():
     assert result["afterUndo"] == result["before"]
 
 
+def test_inspector_validates_bounds_choices_and_list_fields():
+    invalid = _run_inspector_harness(
+        [
+            {"type": "Core", "config": {}, "edit": {"k": "n_layer", "value": "0"}},
+            {"type": "Core", "config": {}, "edit": {"k": "n_layer", "value": "999"}},
+            {
+                "type": "Core",
+                "config": {},
+                "edit": {"k": "model_family", "value": "bogus"},
+            },
+            {
+                "type": "Export Target",
+                "config": {},
+                "edit": {"k": "targets", "value": ["bogus"]},
+            },
+            {
+                "type": "Export Target",
+                "config": {"targets": [CAPABILITY_TARGET_IDS[0]]},
+                "edit": {"k": "targets", "value": [CAPABILITY_TARGET_IDS[0]]},
+            },
+        ]
+    )
+    for result in invalid[:4]:
+        assert result["afterEdit"] == result["before"]
+        assert result["messages"]
+        assert result["callsAfterEdit"]["dirty"] == 0
+    assert invalid[4]["afterEdit"]["nodes"][0]["config"]["targets"] == [
+        CAPABILITY_TARGET_IDS[0]
+    ]
+    assert invalid[4]["callsAfterEdit"]["dirty"] == 1
+
+
+def test_inspector_displays_legacy_values_and_accessible_labels():
+    result = _run_inspector_harness(
+        [
+            {
+                "type": "Export Target",
+                "config": {"targets": ["legacy-target"]},
+                "edit": None,
+            },
+            {
+                "type": "Core",
+                "config": {"model_family": "legacy-family"},
+                "edit": None,
+            },
+        ]
+    )[0]
+    assert "legacy-target (legacy)" in result["html"]
+    assert 'for="bp_v2_cfg_targets"' in result["html"]
+    assert 'id="bp_v2_cfg_targets"' in result["html"]
+    assert 'aria-label="targets:' in result["html"]
+    assert "multiple" in result["html"]
+
+
+def test_help_registry_covers_all_config_fields_and_learn_more_lists_them():
+    expected = dashboard._bp_help_registry()
+    all_keys = {k for fields in CONFIG_SCHEMA.values() for k in fields}
+    assert all_keys <= set(expected["fields"])
+    results = _run_inspector_harness(
+        [
+            {"type": "Core", "config": {}, "edit": None},
+            {"type": "Dense FeedForward", "config": {}, "edit": None},
+        ]
+    )
+    assert "Field help" in results[0]["html"]
+    assert 'data-field="sticky_window"' in results[0]["html"]
+    assert 'data-field="activation"' in results[1]["html"]
+
+
 def test_node_cards_show_config_summary_without_losing_port_summaries():
     card = _run_canvas_harness(
         [
@@ -505,6 +576,31 @@ def test_node_cards_show_config_summary_without_losing_port_summaries():
     assert 'class="bp-v2-port-row"' in card
     assert 'class="bp-v2-port-col in"' in card and 'class="bp-v2-port-col out"' in card
     assert 'class="sub bp-v2-node-cfg-empty"' not in card
+
+
+def test_node_cards_show_unknown_legacy_config_keys_after_known_keys():
+    card = _run_canvas_harness(
+        [
+            {
+                "type": "Core",
+                "config": {"legacy_knob": 7, "d_model": 512, "n_layer": 12},
+            }
+        ]
+    )[0]["card"]
+    assert '<span class="k">d_model</span>' in card
+    assert '<span class="k">n_layer</span>' in card
+    assert (
+        '<span class="k">legacy_knob</span><span class="v" title="7">7</span>' in card
+    )
+    assert "+1 more" not in card
+
+
+def test_tooltip_portal_avoids_clipping_and_preserves_css_fallbacks():
+    assert ".bp-v2-tip-open" in PAGE
+    assert "document.body.appendChild(tip)" in PAGE
+    assert '"pointerover"' in PAGE and '"focusin"' in PAGE
+    assert ".bp-v2-help-wrap:hover .bp-tip" in PAGE
+    assert ".bp-v2-help-wrap:focus .bp-tip" in PAGE
 
 
 def test_node_card_summary_css_is_compact():
@@ -627,6 +723,12 @@ def test_help_registry_is_centralized_and_keyed():
     assert reg["fields"]["d_model"]["short"]
     assert "n_heads" in reg["fields"]
     assert "config" in reg["ports"]
+    all_ports = {
+        p.name
+        for spec in dashboard.OP_REGISTRY.values()
+        for p in (*spec.inputs, *spec.outputs)
+    }
+    assert all_ports <= set(reg["ports"])
     assert set(reg["nodes"]) == set(dashboard.OP_REGISTRY)
     assert reg["nodes"].get("UnknownType") is None
 

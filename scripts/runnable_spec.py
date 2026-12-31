@@ -26,7 +26,8 @@ for _dir in (SCRIPTS_DIR, MODELS_DIR):
         sys.path.insert(0, str(_dir))
 
 from graph_plan import (GRAPH_MODULE_PLAN_BLOCKER, GRAPH_PLAN_VERSION,
-                        apply_graph_plan, validate_graph_plan)
+                        apply_graph_plan, graph_plan_blockers,
+                        validate_graph_plan)
 from moe_gpt import MoEConfig, config_dict, resolve_mixer_plan
 import presets
 
@@ -38,6 +39,13 @@ INIT_POLICY_VERSION = 1
 def _digest(data) -> str:
     raw = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(raw).hexdigest()
+
+
+def graph_plan_export_blockers(cfg) -> list[str]:
+    """Graph-plan restrictions that block exporters but not training."""
+    if cfg is None:
+        return []
+    return list(graph_plan_blockers(cfg))
 
 
 def _compiler_versions() -> dict:
@@ -612,6 +620,15 @@ def checkpoint_export_errors(ckpt: dict) -> list[str]:
             "this checkpoint cannot be exported by this target"
         ]
     return checkpoint_compat_errors(metadata, spec, action="export")
+
+
+def report_export_errors(errors) -> bool:
+    """Print export refusal errors; return True when the export must stop."""
+    if not errors:
+        return False
+    for msg in errors:
+        print(f"[fail] {msg}")
+    return True
 
 
 def require_checkpoint_compatible(ckpt: dict, *, action: str = "resume") -> None:

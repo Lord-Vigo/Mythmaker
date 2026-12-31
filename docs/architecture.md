@@ -19,7 +19,8 @@ roadmap; plans, reviews, and research live in the private dev docs
 | Model | `models/moe_gpt.py` | Model definitions, routing, attention/Mamba mixers, RoPE/YaRN, optimizer state types. |
 | Preprocessing | `scripts/preprocess.py` | Builds `train.bin`/`val.bin`, `meta.json`, and `tokenizer.json` from raw datasets. |
 | Training | `scripts/train.py` | Loads processed shards, builds the model, writes checkpoints, logs, and metrics. |
-| Compiler | `scripts/blueprint.py`, `scripts/graph_plan.py` | Turns a **Blueprint** into validated config + a **Graph Plan**. |
+| Compiler | `scripts/blueprint.py`, `scripts/graph_plan.py`, `scripts/typed_ir.py`, `scripts/runnable_spec.py` | Turns a **Blueprint** into validated config, typed IR, a **Graph Plan**, and a **Runnable Spec**. |
+| Runtime components | `scripts/component_runtime.py` | Executes lowered graph components and ops for the runtime/execution checks. |
 | Presets | `scripts/presets.py` | Built-in, template, and user **Presets**; config validation and summaries. |
 | Exporters | `scripts/export_gguf.py`, `scripts/export_hf.py`, `scripts/exporters/` | Capability-gated **Export targets**. |
 
@@ -37,12 +38,15 @@ Blueprint (dashboard JSON or CLI)
   -> validate_arch/build_config   capacity knobs -> model config
   -> build_graph_plan         lower the graph to per-layer mixer/combine
   -> resolve_mixer_plan       expand a mixer pattern into layers
-  -> summarize / capabilities / fingerprint
+  -> lower_typed_ir           versioned typed IR + component plan
+  -> build_runnable_spec      training/export contract, fingerprint + blockers
   -> train.py / exporters
 ```
 
-The compiled result is the single input training and export act on. The
-dashboard renders it; it does not maintain hidden model state.
+The compiled result (including the Runnable Spec) is the single input training
+and export act on. Exporters consume the spec and its blockers rather than
+inspecting graph-plan primitives directly. The dashboard renders it; it does
+not maintain hidden model state.
 
 ### 2. Preprocess
 
@@ -99,6 +103,8 @@ silently:
 | Constant | Where | Gates |
 | --- | --- | --- |
 | `BLUEPRINT_VERSION`, `IR_VERSION`, `COMPILER_VERSION` | `scripts/blueprint.py` | Blueprint input format, typed IR, and compiler output/fingerprint. |
+| `TYPED_IR_VERSION` | `scripts/typed_ir.py` | Typed IR graph format and component lowering. |
+| `RUNNABLE_SPEC_VERSION`, `TRAINING_PLAN_VERSION`, `INIT_POLICY_VERSION` | `scripts/runnable_spec.py` | Runnable Spec, training plan, and initialization-policy contracts. |
 | `GRAPH_PLAN_VERSION` | `scripts/graph_plan.py` | Per-layer graph plan format and checkpoint compatibility. |
 | `BUILD_VERSION` | `scripts/preprocess.py` | Preprocessing output/resume compatibility. |
 | `CHECKPOINT_SCHEMA_VERSION` | `scripts/train.py` | Checkpoint resume compatibility. |
@@ -135,6 +141,7 @@ invalidates cached compile results by design.
 
 ## Tests
 
-Tests live in `scripts/` as standalone `assert` scripts and a JavaScript chart
-harness. `tests/test_scripts.py` wraps them so `pytest` is the one entry point.
+Tests live in `tests/` as pytest modules plus standalone `assert` scripts and
+a JavaScript chart harness under `scripts/`. `tests/test_scripts.py` wraps the
+standalone scripts so `pytest` is the one entry point.
 See [development.md](development.md).
