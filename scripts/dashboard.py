@@ -4764,7 +4764,7 @@ function bpV2BindOnce() {
     const a = bpV2TipAnchor;
     if (a && !a.contains(e.relatedTarget)) bpV2HideTipIfIdle();
   });
-  window.addEventListener("resize", () => { if (bpV2TipAnchor) bpV2ShowTip(bpV2TipAnchor); });
+  if (typeof window.addEventListener === "function") window.addEventListener("resize", () => { if (bpV2TipAnchor) bpV2ShowTip(bpV2TipAnchor); });
   document.addEventListener("scroll", () => { if (bpV2TipAnchor) bpV2HideTip(); }, true);
   const bind = (id, fn) => { const n = el(id); if (n) n.onclick = fn; };
   bind("bp_v2_undo", bpV2Undo); bind("bp_v2_redo", bpV2Redo); bind("bp_v2_delete", bpV2DeleteSelection);
