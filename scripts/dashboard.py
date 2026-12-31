@@ -1265,6 +1265,7 @@ PAGE = r"""<!DOCTYPE html>
   .bp-v2-help-icon:hover .bp-tip, .bp-v2-help-icon:focus .bp-tip, .bp-v2-help-icon:focus-visible .bp-tip { display:block; }
   .bp-v2-item, .bp-v2-port { position:relative; }
   .bp-v2-item .bp-tip { left:100%; top:0; margin-top:0; margin-left:6px; }
+  .bp-tip.bp-v2-tip-open { display:block !important; position:fixed; z-index:1000; margin:0; pointer-events:none; }
   .bp-v2-help-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:6px; border:1px solid var(--line); border-radius:999px; color:var(--dim); font-size:10px; cursor:help; background:#0e1117; padding:0; }
   .bp-v2-field-help { margin:2px 0 0; font-size:10px; color:var(--dim); line-height:1.35; }
   .bp-v2-learn-more { margin-top:10px; border:1px solid #263043; border-radius:6px; padding:6px 8px; background:#0e1117; }
@@ -4231,6 +4232,43 @@ function bpV2PortHelp(portName) {
   const ports = (BP_HELP && BP_HELP.ports) || {};
   return ports[portName] || null;
 }
+let bpV2TipAnchor = null;
+let bpV2TipNode = null;
+function bpV2HideTip() {
+  const tip = bpV2TipNode; const anchor = bpV2TipAnchor;
+  bpV2TipAnchor = null; bpV2TipNode = null;
+  if (!tip) return;
+  tip.classList.remove("bp-v2-tip-open");
+  tip.style.left = ""; tip.style.top = "";
+  if (anchor && anchor.isConnected && anchor.appendChild) anchor.appendChild(tip);
+  else if (tip.parentNode) tip.parentNode.removeChild(tip);
+}
+function bpV2ShowTip(anchor) {
+  const tip = anchor && anchor.querySelector ? anchor.querySelector(".bp-tip") : null;
+  if (!tip) return;
+  if (bpV2TipNode && bpV2TipNode !== tip) bpV2HideTip();
+  bpV2TipAnchor = anchor; bpV2TipNode = tip;
+  if (tip.parentNode !== document.body) document.body.appendChild(tip);
+  tip.classList.add("bp-v2-tip-open");
+  tip.style.left = "0px"; tip.style.top = "0px";
+  const ar = anchor.getBoundingClientRect();
+  const tr = tip.getBoundingClientRect();
+  const pad = 8; const gap = 6;
+  let left = ar.right + gap;
+  if (left + tr.width > window.innerWidth - pad) left = ar.left - tr.width - gap;
+  if (left < pad) left = pad;
+  let top = ar.top;
+  if (top + tr.height > window.innerHeight - pad) top = window.innerHeight - pad - tr.height;
+  if (top < pad) top = pad;
+  tip.style.left = left + "px"; tip.style.top = top + "px";
+}
+function bpV2HideTipIfIdle() {
+  const anchor = bpV2TipAnchor;
+  if (!anchor) return;
+  const hovered = anchor.matches && anchor.matches(":hover");
+  if (hovered || document.activeElement === anchor) return;
+  bpV2HideTip();
+}
 function bpV2NodeConfigSpec(node) {
   return (BP_CONFIG_SCHEMA && BP_CONFIG_SCHEMA[node.type]) || {};
 }
@@ -4249,6 +4287,7 @@ function bpV2FieldMeta(meta) {
   return bits.length ? `<span class="bp-v2-field-meta sub">${esc(bits.join(" · "))}</span>` : "";
 }
 function bpV2RenderInspector() {
+  if (typeof bpV2HideTip === "function") bpV2HideTip();
   const body = el("bp_v2_inspector_body"); if (!body) return;
   const nodes = bpV2SelectedNodes();
   if (nodes.length !== 1) { body.innerHTML = nodes.length ? `${nodes.length} nodes selected.` : "No selection."; return; }
@@ -4272,45 +4311,70 @@ function bpV2RenderInspector() {
     const shown = has ? bpV2ConfigDisplayValue(v) : "";
     const fh = bpV2FieldHelp(node.type, k);
     const fShort = bpV2HelpText(fh && (fh.short || fh.long), "No help available for this field yet.");
-    html += `<label>${esc(k)} <span class="sub">(${esc(t)}${has ? "" : ", unset"})</span><button type="button" class="bp-v2-help-icon" aria-label="Help for ${esc(k)}: ${esc(fShort)}">?<span class="bp-tip" role="tooltip">${esc(fShort)}</span></button></label>`;
+    const fieldId = `bp_v2_cfg_${k}`;
+    const idAttr = `id="${esc(fieldId)}"`;
+    html += `<label for="${esc(fieldId)}">${esc(k)} <span class="sub">(${esc(t)}${has ? "" : ", unset"})</span><button type="button" class="bp-v2-help-icon" aria-label="Help for ${esc(k)}: ${esc(fShort)}">?<span class="bp-tip" role="tooltip">${esc(fShort)}</span></button></label>`;
     html += `<div class="bp-v2-field-help">${esc(fShort)}</div>`;
     html += bpV2FieldMeta(meta);
+    const aria = `aria-label="${esc(k)}: ${esc(fShort)}"`;
     if (t === "bool") {
       const cur = has ? String(!!v) : "";
-      html += `<select data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg">` +
-        `<option value="" ${cur===""?"selected":""}>unset</option>` +
+      let opts = `<option value="" ${cur===""?"selected":""}>unset</option>` +
         `<option value="true" ${cur==="true"?"selected":""}>true</option>` +
-        `<option value="false" ${cur==="false"?"selected":""}>false</option></select>`;
+        `<option value="false" ${cur==="false"?"selected":""}>false</option>`;
+      if (has && cur !== "" && cur !== "true" && cur !== "false") {
+        opts += `<option value="${esc(cur)}" selected>${esc(cur)} (legacy)</option>`;
+      }
+      html += `<select ${idAttr} ${aria} data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg">` + opts + `</select>`;
     } else if (meta.choices && t !== "list[str]") {
       const cur = has ? String(v) : "";
-      html += `<select data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg"><option value="" ${cur===""?"selected":""}>unset</option>`;
-      for (const opt of meta.choices) {
-        const ov = String(opt);
-        html += `<option value="${esc(ov)}" ${ov===cur?"selected":""}>${esc(ov)}</option>`;
+      const choices = meta.choices.map(opt => String(opt));
+      if (cur !== "" && !choices.includes(cur)) choices.push(cur);
+      html += `<select ${idAttr} ${aria} data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg"><option value="" ${cur===""?"selected":""}>unset</option>`;
+      for (const ov of choices) {
+        const label = ov === cur && !meta.choices.map(opt => String(opt)).includes(ov) ? `${ov} (legacy)` : ov;
+        html += `<option value="${esc(ov)}" ${ov===cur?"selected":""}>${esc(label)}</option>`;
       }
       html += `</select>`;
     } else if (t === "int" || t === "float") {
       const step = t === "int" ? "1" : "any";
       const min = (meta.min !== undefined && meta.min !== null) ? ` min="${esc(String(meta.min))}"` : "";
       const max = (meta.max !== undefined && meta.max !== null) ? ` max="${esc(String(meta.max))}"` : "";
-      html += `<input data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="number" step="${step}"${min}${max} value="${esc(shown)}" placeholder="unset">`;
+      html += `<input ${idAttr} ${aria} data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="number" step="${step}"${min}${max} value="${esc(shown)}" placeholder="unset">`;
+    } else if (t === "list[str]" && meta.choices && meta.choices.length) {
+      const selected = Array.isArray(v) ? v.map(String) : (has && v !== null && v !== undefined && v !== "" ? [String(v)] : []);
+      const choices = meta.choices.map(opt => String(opt));
+      for (const item of selected) if (!choices.includes(item)) choices.push(item);
+      html += `<select ${idAttr} ${aria} data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" multiple>`;
+      for (const ov of choices) {
+        const isLegacy = selected.includes(ov) && !meta.choices.map(opt => String(opt)).includes(ov);
+        html += `<option value="${esc(ov)}" ${selected.includes(ov)?"selected":""}>${esc(isLegacy ? `${ov} (legacy)` : ov)}</option>`;
+      }
+      html += `</select>`;
     } else if (t === "list[str]") {
-      html += `<textarea data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" rows="2" placeholder='["value"]'>${esc(shown)}</textarea>`;
+      html += `<textarea ${idAttr} ${aria} data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" rows="2" placeholder='["value"]'>${esc(shown)}</textarea>`;
     } else {
-      html += `<input data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="text" value="${esc(shown)}" placeholder="unset">`;
+      html += `<input ${idAttr} ${aria} data-k="${esc(k)}" data-t="${esc(t)}" class="bp-v2-cfg" type="text" value="${esc(shown)}" placeholder="unset">`;
     }
   }
   const details = bpV2HelpText(nodeHelp && (nodeHelp.details || nodeHelp.summary), "No help available for this node type yet.");
   const technical = bpV2HelpText(nodeHelp && nodeHelp.technical, "");
-  const fieldEntries = specKeys.slice(0, 8).map(k => {
+  const linkHtml = (links) => {
+    const items = (Array.isArray(links) ? links : []).filter(l => l && /^https?:\/\//i.test(String(l.url || "")));
+    return items.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label || l.url)}</a>`).join(" · ");
+  };
+  const fieldEntries = specKeys.map(k => {
     const fh = bpV2FieldHelp(node.type, k);
-    const txt = bpV2HelpText(fh && (fh.long || fh.short), null);
-    return txt ? `<li><b>${esc(k)}</b>: ${esc(txt)}</li>` : "";
-  }).filter(Boolean).join("");
+    const txt = bpV2HelpText(fh && (fh.long || fh.short), "No help available for this field yet.");
+    const links = linkHtml(fh && fh.links);
+    return `<li data-field="${esc(k)}"><b>${esc(k)}</b>: ${esc(txt)}${links ? ` <span class="bp-v2-help-links">${links}</span>` : ""}</li>`;
+  }).join("");
   html += `<details class="bp-v2-learn-more"><summary>Learn more</summary><div class="body">`;
   html += `<p>${esc(details)}</p>`;
   if (technical) html += `<p><b>Technical:</b> ${esc(technical)}</p>`;
-  if (fieldEntries) html += `<p><b>Key fields</b></p><ul>${fieldEntries}</ul>`;
+  const nodeLinks = linkHtml(nodeHelp && nodeHelp.links);
+  if (nodeLinks) html += `<p><b>External links:</b> ${nodeLinks}</p>`;
+  if (fieldEntries) html += `<p><b>Field help</b></p><ul>${fieldEntries}</ul>`;
   if (!nodeHelp) html += `<p>No help available for this node type yet.</p>`;
   html += `</div></details>`;
   if (unknownKeys.length) {
@@ -4330,16 +4394,50 @@ function bpV2RenderInspector() {
   };
   body.querySelectorAll(".bp-v2-cfg").forEach(inp => {
     inp.onchange = () => {
-      const k = inp.dataset.k; const t = inp.dataset.t || "str"; let raw = inp.value;
+      const k = inp.dataset.k; const t = inp.dataset.t || "str";
+      const meta = (bpV2NodeConfigSpec(node) || {})[k] || {};
+      const raw = inp.value;
       try {
         let next;
         let clear = false;
-        if (raw === "") { clear = true; }
-        else if (t === "int") { next = Number(raw); if (!Number.isFinite(next) || !Number.isInteger(next)) throw new Error("int"); }
-        else if (t === "float") { next = Number(raw); if (!Number.isFinite(next)) throw new Error("float"); }
-        else if (t === "bool") { next = raw === "true"; }
-        else if (t === "list[str]") { next = JSON.parse(raw); if (!Array.isArray(next)) throw new Error("list"); }
-        else { next = raw; }
+        if (t === "list[str]") {
+          let values;
+          if (inp.multiple || inp.selectedOptions !== undefined || Array.isArray(raw)) {
+            if (inp.selectedOptions !== undefined) values = Array.from(inp.selectedOptions).map(o => o.value);
+            else if (Array.isArray(raw)) values = raw.slice();
+            else if (raw === "") values = [];
+            else if (typeof raw === "string" && raw.trim().startsWith("[")) values = JSON.parse(raw);
+            else values = raw ? [raw] : [];
+          } else {
+            if (raw === "") { values = []; }
+            else { values = JSON.parse(raw); }
+          }
+          if (!Array.isArray(values)) throw new Error("list");
+          if (!values.every(v => typeof v === "string")) throw new Error("list items");
+          if (meta.choices && meta.choices.length) {
+            const allowed = meta.choices.map(c => String(c));
+            if (!values.every(v => allowed.includes(v))) throw new Error("choice");
+          }
+          if (!values.length) { clear = true; }
+          else { next = values; }
+        } else if (raw === "") { clear = true; }
+        else if (t === "int") {
+          next = Number(raw);
+          if (!Number.isFinite(next) || !Number.isInteger(next)) throw new Error("int");
+          if (meta.min !== undefined && meta.min !== null && next < meta.min) throw new Error("min");
+          if (meta.max !== undefined && meta.max !== null && next > meta.max) throw new Error("max");
+        } else if (t === "float") {
+          next = Number(raw);
+          if (!Number.isFinite(next)) throw new Error("float");
+          if (meta.min !== undefined && meta.min !== null && next < meta.min) throw new Error("min");
+          if (meta.max !== undefined && meta.max !== null && next > meta.max) throw new Error("max");
+        } else if (t === "bool") {
+          if (raw !== "true" && raw !== "false") throw new Error("bool");
+          next = raw === "true";
+        } else {
+          if (meta.choices && meta.choices.length && !meta.choices.map(c => String(c)).includes(raw)) throw new Error("choice");
+          next = raw;
+        }
         bpV2EnsureHistoryBaseline();
         node.config = node.config || {};
         if (clear) delete node.config[k]; else node.config[k] = next;
@@ -4350,6 +4448,7 @@ function bpV2RenderInspector() {
   });
 }
 function bpV2RenderPalette() {
+  if (typeof bpV2HideTip === "function") bpV2HideTip();
   const root = el("bp_v2_palette_list"); if (!root) return;
   const q = (el("bp_v2_search").value || "").toLowerCase().trim();
   root.innerHTML = "";
@@ -4395,6 +4494,7 @@ function bpV2ErrorsFromResult(out) {
 }
 
 function bpV2RenderCanvas() {
+  if (typeof bpV2HideTip === "function") bpV2HideTip();
   const nodesEl = el("bp_v2_nodes"); const edgesEl = el("bp_v2_edges"); if (!nodesEl || !edgesEl) return;
   nodesEl.innerHTML = ""; edgesEl.innerHTML = "";
   if (!BP) return;
@@ -4426,7 +4526,9 @@ function bpV2RenderCanvas() {
     const badge = err ? `<span class="bp-v2-badge err">error</span>` : "";
     const cfg = node.config || {};
     const spec = bpV2NodeConfigSpec(node);
-    const keys = Object.keys(spec).filter(k => Object.prototype.hasOwnProperty.call(cfg,k));
+    const knownKeys = Object.keys(spec).filter(k => Object.prototype.hasOwnProperty.call(cfg,k));
+    const extraKeys = Object.keys(cfg).filter(k => !Object.prototype.hasOwnProperty.call(spec,k));
+    const keys = knownKeys.concat(extraKeys);
     const shownKeys = keys.slice(0, 4);
     const nodeHelpCard = bpV2NodeHelp(node.type);
     const nodeTip = bpV2HelpText(nodeHelpCard && nodeHelpCard.summary, "No help available for this node type yet.");
@@ -4567,6 +4669,7 @@ function bpV2ConnectComplete(targetNodeId, targetPort) {
 }
 
 function bpV2Render() {
+  if (typeof bpV2HideTip === "function") bpV2HideTip();
   if (!bpV2Enabled) return;
   if (!BP) { bpGraphLoad(); }
   if (!BP) return;
@@ -4641,6 +4744,28 @@ function bpV2BindOnce() {
       else if (e.key === "Escape") { bpV2Connect = null; bpV2Render(); }
     });
   }
+  const tipAnchor = (target) => {
+    if (!target || !target.closest) return null;
+    return target.closest(".bp-v2-help-wrap,.bp-v2-help-icon");
+  };
+  document.addEventListener("pointerover", e => {
+    const a = tipAnchor(e.target);
+    if (a) bpV2ShowTip(a);
+  });
+  document.addEventListener("pointerout", e => {
+    const a = bpV2TipAnchor;
+    if (a && !a.contains(e.relatedTarget)) bpV2HideTipIfIdle();
+  });
+  document.addEventListener("focusin", e => {
+    const a = tipAnchor(e.target);
+    if (a) bpV2ShowTip(a);
+  });
+  document.addEventListener("focusout", e => {
+    const a = bpV2TipAnchor;
+    if (a && !a.contains(e.relatedTarget)) bpV2HideTipIfIdle();
+  });
+  window.addEventListener("resize", () => { if (bpV2TipAnchor) bpV2ShowTip(bpV2TipAnchor); });
+  document.addEventListener("scroll", () => { if (bpV2TipAnchor) bpV2HideTip(); }, true);
   const bind = (id, fn) => { const n = el(id); if (n) n.onclick = fn; };
   bind("bp_v2_undo", bpV2Undo); bind("bp_v2_redo", bpV2Redo); bind("bp_v2_delete", bpV2DeleteSelection);
   bind("bp_v2_duplicate", bpV2DuplicateSelection); bind("bp_v2_copy", bpV2CopySelection); bind("bp_v2_paste", bpV2PasteSelection);
@@ -5429,6 +5554,8 @@ def _bp_config_schema():
                 info["choices"] = [False, True]
             if key in bounds:
                 info.update(bounds[key])
+            elif op == "Block Repeat" and key == "count":
+                info["min"] = 1
             if key in op_defaults:
                 info["default"] = op_defaults[key]
             elif key in defaults:
@@ -5532,6 +5659,28 @@ def _bp_help_registry():
         "kernel_size": ("Kernel size.", "Width of the 1D convolution kernel."),
         "k": ("Top-k count.", "Number of largest entries to keep."),
         "dtype": ("Target dtype.", "Concrete dtype for the explicit cast."),
+        "activation": ("FFN activation.", "Activation function used inside dense and expert feed-forward blocks."),
+        "attn_out_bias": ("Attention output bias.", "Adds a learnable bias to the attention output projection; some export targets require this off."),
+        "big_d_ff": ("Big-expert width.", "Feed-forward width for the extra-large experts in a heterogeneous expert pool."),
+        "dense_d_ff": ("Dense FFN width.", "Feed-forward width for dense layers mixed with routed expert layers."),
+        "dense_target": ("Dense layer target.", "Selects where dense feed-forward layers are placed in a hybrid architecture."),
+        "expand": ("Expansion ratio.", "Multiplies a base width when sizing a state-space or feed-forward block."),
+        "expert_d_ff": ("Expert FFN width.", "SwiGLU hidden width for each routed expert."),
+        "expert_renorm": ("Renormalize expert weights.", "Renormalizes selected top-k router weights so they sum to one."),
+        "mamba_dt_rank": ("Mamba delta rank.", "Rank used for the state-space time-step projection; zero selects the automatic default."),
+        "mamba_expand": ("Mamba expansion.", "Expansion factor from model width to the state-space mixer width."),
+        "mamba_norm": ("Mamba normalization.", "Normalization layer used inside the state-space mixer."),
+        "mamba_parallel_combine": ("Parallel mixer combine.", "How parallel Mamba and attention branches are combined: add or gate."),
+        "mixer_pattern": ("Mixer layer pattern.", "Sequence of attention and Mamba mixer choices per layer; empty uses the default alternation."),
+        "n_big_experts": ("Big-expert count.", "Number of routed experts that use the larger feed-forward width in a heterogeneous pool."),
+        "n_shared_experts": ("Shared-expert count.", "Number of experts applied to every token alongside the routed experts."),
+        "position_type": ("Position encoding.", "Positional encoding scheme used by attention layers, such as RoPE."),
+        "prerouter_hidden": ("Pre-router hidden width.", "Hidden width of per-layer routing-prediction heads; zero disables the pre-router."),
+        "prerouter_loss_coef": ("Pre-router loss weight.", "Weight of the auxiliary routing-prediction cross-entropy loss."),
+        "shared_d_ff": ("Shared-expert width.", "SwiGLU hidden width for each shared expert."),
+        "shared_expert_gate": ("Gate shared experts.", "Scales shared-expert outputs with a learned sigmoid gate; required by some export targets."),
+        "sticky_anchor_coef": ("Sticky anchor weight.", "Weight of the windowed-anchor routing consistency loss."),
+        "sticky_window": ("Sticky window size.", "Token window used by the sticky-routing anchor variant; zero disables the windowed form."),
     }
     port_help = {
         "config": ("Configuration connection.", "Passes architecture/config values between nodes."),
@@ -5550,6 +5699,20 @@ def _bp_help_registry():
         "predictions": ("Predictions.", "Model outputs consumed by training/loss."),
         "gate": ("Gate signal.", "Controls how the hidden stream is modulated."),
         "activations": ("Residual activations.", "Streams combined by residual add."),
+        "a": ("First operand.", "Left-hand input applied to a binary tensor operation."),
+        "b": ("Second operand.", "Right-hand input applied to a binary tensor operation."),
+        "x": ("Input tensor.", "Input activations consumed by an operation."),
+        "y": ("Output tensor.", "Result produced by an operation."),
+        "ids": ("Token IDs.", "Integer token indices fed into an embedding lookup."),
+        "indices": ("Selected indices.", "Indices chosen by a top-k operation."),
+        "values": ("Selected values.", "Values chosen by a top-k operation."),
+        "scores": ("Attention scores.", "Raw attention scores before masking."),
+        "routing": ("Routing logits.", "Router assignments passed to top-k selection."),
+        "dispatched": ("Dispatched tokens.", "Per-expert token slices passed to expert computation."),
+        "combined": ("Combined expert output.", "Expert outputs merged back into a hidden stream."),
+        "masked": ("Masked scores.", "Attention scores after applying the causal mask."),
+        "body": ("Repeated body.", "Block stream executed once per repeat iteration."),
+        "embedding": ("Embedding output.", "Dense token vectors produced by an embedding lookup."),
     }
     nodes = {}
     for op in OP_REGISTRY:

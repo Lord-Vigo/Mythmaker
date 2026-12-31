@@ -20,11 +20,8 @@ def check_exportable(cfg) -> list[str]:
     """Return every architecture violation that would break the qwen2moe
     contract, phrased as 'what to change'."""
     bad = []
-    try:
-        from graph_plan import graph_plan_blockers
-        bad.extend(graph_plan_blockers(cfg))
-    except Exception:
-        pass
+    from runnable_spec import graph_plan_export_blockers
+    bad.extend(graph_plan_export_blockers(cfg))
     family = getattr(cfg, "model_family", "moe_attention")
     mixer = getattr(cfg, "mixer_type", "attention")
     pattern = getattr(cfg, "mixer_pattern", "")

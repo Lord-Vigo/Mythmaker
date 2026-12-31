@@ -25,11 +25,8 @@ HF_REPOS = {"qwen2": "Qwen/Qwen2.5-0.5B", "gpt2": "gpt2"}
 
 def check_exportable(cfg) -> list[str]:
     bad = []
-    try:
-        from graph_plan import graph_plan_blockers
-        bad.extend(graph_plan_blockers(cfg))
-    except Exception:
-        pass
+    from runnable_spec import graph_plan_export_blockers
+    bad.extend(graph_plan_export_blockers(cfg))
     family = getattr(cfg, "model_family", "moe_attention")
     if family == "moe_attention":
         bad.extend(check_qwen2moe(cfg))

@@ -53,8 +53,9 @@ A change is done when:
 
 ## Testing notes
 
-- Python tests are standalone `assert` scripts under `scripts/`. Keep that style
-  for consistency; `tests/test_scripts.py` discovers them automatically.
+- Integration and behavior tests are pytest modules under `tests/`.
+  Standalone `assert` scripts under `scripts/` are also wrapped by
+  `tests/test_scripts.py`; follow the existing style in either location.
 - The dashboard is mostly inline JS. `scripts/test_dashboard_charts.js` stubs the
   DOM and Chart.js and asserts real page behavior. If you add an element the page
   touches, add its ID to the harness's `idsWithEl` set or the harness will fail.

@@ -1,4 +1,4 @@
-"""Fixed runtime builder for graph-defined forward models (ticket #69).
+"""Fixed runtime builder for graph-defined forward models.
 
 This module is the *only* place a Runnable Spec's component plan is turned into
 executable PyTorch. It has no interpreter and no opaque/``eval`` nodes: every
@@ -443,7 +443,7 @@ def _run_op_mul(model, entry, inputs):
 
 
 def _run_op_gate(model, entry, inputs):
-    return {"y": inputs["a"] * inputs["b"]}
+    return _run_op_mul(model, entry, inputs)
 
 
 def _run_op_layernorm(model, entry, inputs):
